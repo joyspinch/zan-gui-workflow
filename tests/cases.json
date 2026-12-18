@@ -1,0 +1,15 @@
+{
+  "conformance_gui_workflow_canvas": {
+    "env": {
+      "ZAN_RT_HARD": "1"
+    },
+    "flags": [
+      "-g",
+      "--strict-runtime",
+      "--check-leaks",
+      "--arc-guard"
+    ],
+    "out": "tests/conformance/gui_workflow_canvas.out",
+    "src": "tests/gui/workflow_canvas_test.zan"
+  }
+}
