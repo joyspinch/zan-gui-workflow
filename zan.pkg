@@ -5,7 +5,7 @@ description = "Zero-dependency infinite workflow canvas, WorkflowStudio shell, a
 author = "Zan Team"
 license = "MIT"
 catalog = "Zan.Gui.Workflow"
-capabilities = ["Clipboard", "File", "Native", "Process", "Registry"]
+capabilities = ["Clipboard", "File", "Native"]
 
 [dependencies]
 Zan.Globalization = { version = "^1.0.0", source = "github:joyspinch/zan-globalization#main" }
