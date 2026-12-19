@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Text;
 using Zan.Gui;
 using Zan.Gui.Widget;
 using Zan.Workflow;
@@ -278,16 +279,17 @@ public class WorkflowStudio : Control {
         if (selId != "") {
             WorkflowNode n = g.FindNode(selId);
             if (n != null) {
-                string txt = n.Title + "\n"
-                    + WorkflowLang.T("类型：", "Kind: ") + n.Kind + "\n"
-                    + WorkflowLang.T("状态：", "Status: ") + WorkflowLang.StatusLabel(n.Status) + "\n";
+                StringBuilder sb = new StringBuilder();
+                sb.Append(n.Title); sb.Append("\n");
+                sb.Append(WorkflowLang.T("类型：", "Kind: ")); sb.Append(n.Kind); sb.Append("\n");
+                sb.Append(WorkflowLang.T("状态：", "Status: ")); sb.Append(WorkflowLang.StatusLabel(n.Status)); sb.Append("\n");
                 if (n.Preview != null && n.Preview != "") {
-                    txt = txt + WorkflowLang.T("输出：", "Preview: ") + n.Preview + "\n";
+                    sb.Append(WorkflowLang.T("输出：", "Preview: ")); sb.Append(n.Preview); sb.Append("\n");
                 }
                 foreach (string k in n.Params.Keys) {
-                    txt = txt + k + " = " + n.Params[k] + "\n";
+                    sb.Append(k); sb.Append(" = "); sb.Append(n.Params[k]); sb.Append("\n");
                 }
-                this.inspectorBody.Text = txt;
+                this.inspectorBody.Text = sb.ToString();
                 return;
             }
         }
