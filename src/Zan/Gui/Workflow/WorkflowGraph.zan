@@ -13,6 +13,14 @@ public partial class WorkflowGraph {
     public List<WorkflowEdge> Edges;
     public List<WorkflowGroup> Groups;
     private int idSeq;
+    private Dictionary<string, int> nodeIdxMap;
+    private int nodeIdxCount;
+    private string nodeFirstId;
+    private string nodeLastId;
+    private Dictionary<string, int> edgeIdxMap;
+    private int edgeIdxCount;
+    private string edgeFirstId;
+    private string edgeLastId;
 
     public WorkflowGraph() {
         this.Version = 1;
@@ -23,10 +31,52 @@ public partial class WorkflowGraph {
         this.Edges = new List<WorkflowEdge>();
         this.Groups = new List<WorkflowGroup>();
         this.idSeq = 1;
+        this.nodeIdxCount = -1;
+        this.nodeFirstId = "";
+        this.nodeLastId = "";
+        this.edgeIdxCount = -1;
+        this.edgeFirstId = "";
+        this.edgeLastId = "";
     }
 
     public WorkflowGraph(string name) : this() {
         if (name != null && name != "") { this.Name = name; }
+    }
+
+    private void RebuildNodeIndex() {
+        int n = this.Nodes.Count;
+        if (this.nodeIdxMap == null) {
+            this.nodeIdxMap = new Dictionary<string, int>();
+        } else {
+            this.nodeIdxMap.Clear();
+        }
+        for (int i = 0; i < n; i = i + 1) {
+            WorkflowNode nd = this.Nodes[i];
+            if (nd != null && nd.Id != null && nd.Id != "" && !this.nodeIdxMap.ContainsKey(nd.Id)) {
+                this.nodeIdxMap[nd.Id] = i;
+            }
+        }
+        this.nodeIdxCount = n;
+        this.nodeFirstId = n > 0 && this.Nodes[0] != null ? this.Nodes[0].Id : "";
+        this.nodeLastId = n > 0 && this.Nodes[n - 1] != null ? this.Nodes[n - 1].Id : "";
+    }
+
+    private void RebuildEdgeIndex() {
+        int n = this.Edges.Count;
+        if (this.edgeIdxMap == null) {
+            this.edgeIdxMap = new Dictionary<string, int>();
+        } else {
+            this.edgeIdxMap.Clear();
+        }
+        for (int i = 0; i < n; i = i + 1) {
+            WorkflowEdge ed = this.Edges[i];
+            if (ed != null && ed.Id != null && ed.Id != "" && !this.edgeIdxMap.ContainsKey(ed.Id)) {
+                this.edgeIdxMap[ed.Id] = i;
+            }
+        }
+        this.edgeIdxCount = n;
+        this.edgeFirstId = n > 0 && this.Edges[0] != null ? this.Edges[0].Id : "";
+        this.edgeLastId = n > 0 && this.Edges[n - 1] != null ? this.Edges[n - 1].Id : "";
     }
 
     public string NextId(string prefix) {
@@ -42,16 +92,44 @@ public partial class WorkflowGraph {
 
     public WorkflowNode FindNode(string id) {
         if (id == null || id == "") { return null; }
-        for (int i = 0; i < this.Nodes.Count; i = i + 1) {
-            if (this.Nodes[i].Id == id) { return this.Nodes[i]; }
+        int n = this.Nodes.Count;
+        if (n == 0) { return null; }
+        if (this.nodeIdxMap == null || this.nodeIdxCount != n
+            || this.Nodes[0].Id != this.nodeFirstId || this.Nodes[n - 1].Id != this.nodeLastId) {
+            this.RebuildNodeIndex();
+        }
+        int idx = -1;
+        if (this.nodeIdxMap.TryGetValue(id, out idx)) {
+            if (idx >= 0 && idx < n && this.Nodes[idx].Id == id) {
+                return this.Nodes[idx];
+            }
+            this.RebuildNodeIndex();
+            idx = -1;
+            if (this.nodeIdxMap.TryGetValue(id, out idx) && idx >= 0 && idx < n && this.Nodes[idx].Id == id) {
+                return this.Nodes[idx];
+            }
         }
         return null;
     }
 
     public WorkflowEdge FindEdge(string id) {
         if (id == null || id == "") { return null; }
-        for (int i = 0; i < this.Edges.Count; i = i + 1) {
-            if (this.Edges[i].Id == id) { return this.Edges[i]; }
+        int n = this.Edges.Count;
+        if (n == 0) { return null; }
+        if (this.edgeIdxMap == null || this.edgeIdxCount != n
+            || this.Edges[0].Id != this.edgeFirstId || this.Edges[n - 1].Id != this.edgeLastId) {
+            this.RebuildEdgeIndex();
+        }
+        int idx = -1;
+        if (this.edgeIdxMap.TryGetValue(id, out idx)) {
+            if (idx >= 0 && idx < n && this.Edges[idx].Id == id) {
+                return this.Edges[idx];
+            }
+            this.RebuildEdgeIndex();
+            idx = -1;
+            if (this.edgeIdxMap.TryGetValue(id, out idx) && idx >= 0 && idx < n && this.Edges[idx].Id == id) {
+                return this.Edges[idx];
+            }
         }
         return null;
     }
@@ -61,30 +139,64 @@ public partial class WorkflowGraph {
         if (node.Id == null || node.Id == "" || this.FindNode(node.Id) != null) {
             node.Id = this.NextId("node");
         }
+        int prev = this.Nodes.Count;
         this.Nodes.Add(node);
+        if (this.nodeIdxMap != null && this.nodeIdxCount == prev) {
+            this.nodeIdxMap[node.Id] = prev;
+            this.nodeIdxCount = prev + 1;
+            if (prev == 0) { this.nodeFirstId = node.Id; }
+            this.nodeLastId = node.Id;
+        } else {
+            this.nodeIdxCount = -1;
+        }
         return node;
     }
 
     public bool RemoveNode(string nodeId) {
         int idx = -1;
-        for (int i = 0; i < this.Nodes.Count; i = i + 1) {
-            if (this.Nodes[i].Id == nodeId) { idx = i; break; }
+        if (nodeId != null && nodeId != "" && this.nodeIdxMap != null && this.nodeIdxCount == this.Nodes.Count) {
+            int cand = -1;
+            if (this.nodeIdxMap.TryGetValue(nodeId, out cand) && cand >= 0 && cand < this.Nodes.Count
+                && this.Nodes[cand].Id == nodeId) {
+                idx = cand;
+            }
+        }
+        if (idx < 0) {
+            for (int i = 0; i < this.Nodes.Count; i = i + 1) {
+                if (this.Nodes[i].Id == nodeId) { idx = i; break; }
+            }
         }
         if (idx < 0) { return false; }
         this.Nodes.RemoveAt(idx);
+        this.nodeIdxCount = -1;
         for (int i = this.Edges.Count - 1; i >= 0; i = i - 1) {
             WorkflowEdge e = this.Edges[i];
             if (e.FromNode == nodeId || e.ToNode == nodeId) {
                 this.Edges.RemoveAt(i);
+                this.edgeIdxCount = -1;
             }
         }
         return true;
     }
 
     public bool RemoveEdge(string edgeId) {
+        int idx = -1;
+        if (edgeId != null && edgeId != "" && this.edgeIdxMap != null && this.edgeIdxCount == this.Edges.Count) {
+            int cand = -1;
+            if (this.edgeIdxMap.TryGetValue(edgeId, out cand) && cand >= 0 && cand < this.Edges.Count
+                && this.Edges[cand].Id == edgeId) {
+                idx = cand;
+            }
+        }
+        if (idx >= 0) {
+            this.Edges.RemoveAt(idx);
+            this.edgeIdxCount = -1;
+            return true;
+        }
         for (int i = 0; i < this.Edges.Count; i = i + 1) {
             if (this.Edges[i].Id == edgeId) {
                 this.Edges.RemoveAt(i);
+                this.edgeIdxCount = -1;
                 return true;
             }
         }

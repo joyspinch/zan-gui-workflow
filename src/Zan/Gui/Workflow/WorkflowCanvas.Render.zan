@@ -9,6 +9,107 @@ namespace Zan.Gui.Workflow;
 // WorkflowCanvas 矢量渲染层：自适应低开销点阵网格、可折叠分组框、视口裁剪 + Path2D 缓存的
 // 抗锯齿三次贝塞尔连线、边标签、智能对齐参考线、Alt 划断刀痕、LOD 语义缩放、不兼容端口气泡与小地图。
 public partial class WorkflowCanvas {
+    private int[] dotGridXs;
+    private HashSet<string> paintSelSet;
+    private int paintSelCachedCount;
+    private long paintSelCachedSig;
+    private List<WorkflowGroup> paintCollapsedGroups;
+    private bool edgeArrayReady;
+    private int edgeCacheEdgeCount;
+    private long edgeCacheGroupSig;
+    private bool[] edgeValid;
+    private double[] edgeWx0;
+    private double[] edgeWy0;
+    private double[] edgeWx1;
+    private double[] edgeWy1;
+    private Path2D[] edgePathSlots;
+    private int[] labeledEdgeIndices;
+    private int labeledEdgeCount;
+    private StrokeStyle paintStrokeSolid;
+    private StrokeStyle paintStrokeGlow;
+    private StrokeStyle paintStrokeAnim;
+    private double[] paintDash2;
+
+    private long PrepareFrameCaches() {
+        int selCount = this.selectedNodes.Count;
+        if (selCount > 4) {
+            long selSig = (long)selCount * 1099511628211L;
+            for (int i = 0; i < selCount; i = i + 1) {
+                string sid = this.selectedNodes[i];
+                int slen = sid != null ? sid.Length : 0;
+                int c0 = slen > 0 ? ((int)sid[0] & 255) : 0;
+                int cN = slen > 1 ? ((int)sid[slen - 1] & 255) : 0;
+                unchecked { selSig = selSig * 1315423911L + (long)((slen << 16) ^ (c0 << 8) ^ cN); }
+            }
+            if (this.paintSelSet == null || this.paintSelCachedCount != selCount || this.paintSelCachedSig != selSig) {
+                if (this.paintSelSet == null) {
+                    this.paintSelSet = new HashSet<string>();
+                } else {
+                    this.paintSelSet.Clear();
+                }
+                for (int i = 0; i < selCount; i = i + 1) {
+                    this.paintSelSet.Add(this.selectedNodes[i]);
+                }
+                this.paintSelCachedCount = selCount;
+                this.paintSelCachedSig = selSig;
+            }
+        } else {
+            this.paintSelCachedCount = 0;
+        }
+        if (this.paintCollapsedGroups == null) {
+            this.paintCollapsedGroups = new List<WorkflowGroup>();
+        } else {
+            this.paintCollapsedGroups.Clear();
+        }
+        long sig = 17L;
+        if (this.graph != null && this.graph.Groups != null) {
+            int gCount = this.graph.Groups.Count;
+            sig = sig * 31L + (long)gCount;
+            for (int i = 0; i < gCount; i = i + 1) {
+                WorkflowGroup g = this.graph.Groups[i];
+                if (g != null && g.Collapsed) {
+                    this.paintCollapsedGroups.Add(g);
+                    unchecked {
+                        sig = sig * 131L + (long)(i + 1);
+                        sig = sig * 131L + (long)(g.X * 16.0);
+                        sig = sig * 131L + (long)(g.Y * 16.0);
+                        sig = sig * 131L + (long)(g.Width * 16.0);
+                        sig = sig * 131L + (long)(g.Height * 16.0);
+                    }
+                }
+            }
+        }
+        return sig;
+    }
+
+    private bool IsNodeSelectedPaint(string nodeId) {
+        int n = this.selectedNodes.Count;
+        if (n == 0) { return false; }
+        if (n == 1) { return this.selectedNodes[0] == nodeId; }
+        if (n <= 4) {
+            for (int i = 0; i < n; i = i + 1) {
+                if (this.selectedNodes[i] == nodeId) { return true; }
+            }
+            return false;
+        }
+        return this.paintSelSet != null && this.paintSelSet.Contains(nodeId);
+    }
+
+    private WorkflowGroup CollapsedGroupOfNodePaint(WorkflowNode node) {
+        if (node == null || this.paintCollapsedGroups == null) { return null; }
+        int cCount = this.paintCollapsedGroups.Count;
+        if (cCount == 0) { return null; }
+        double cx = node.X + node.EffectiveWidth() * 0.5;
+        double cy = node.Y + node.EstimateHeight() * 0.5;
+        for (int i = 0; i < cCount; i = i + 1) {
+            WorkflowGroup g = this.paintCollapsedGroups[i];
+            if (cx >= g.X && cx <= g.X + g.Width && cy >= g.Y && cy <= g.Y + g.Height) {
+                return g;
+            }
+        }
+        return null;
+    }
+
     public override void OnPaint(App app) {
         if (app == null || app.canvas == null || this.bw <= 0 || this.bh <= 0) { return; }
         Canvas c = app.canvas;
@@ -29,8 +130,9 @@ public partial class WorkflowCanvas {
             this.PaintDotGrid(c, gridCol);
         }
         if (this.graph != null) {
+            long groupSig = this.PrepareFrameCaches();
             this.PaintGroups(app, c, primaryCol);
-            this.PaintEdges(app, c, primaryCol);
+            this.PaintEdges(app, c, primaryCol, groupSig);
             this.PaintDraftWire(c);
             this.PaintAlignmentGuides(c, primaryCol);
             if (this.dragMode == 6) {
@@ -70,11 +172,22 @@ public partial class WorkflowCanvas {
         if (ox < 0.0) { ox = ox + step; }
         if (oy < 0.0) { oy = oy + step; }
         int dotSize = vp.Zoom >= 1.15 ? 2 : 1;
-        for (double y = oy; y < (double)this.bh; y = y + step) {
+        int maxCols = (int)((double)this.bw / step) + 4;
+        if (this.dotGridXs == null || this.dotGridXs.Length < maxCols) {
+            this.dotGridXs = new int[maxCols < 128 ? 128 : maxCols * 2];
+        }
+        int[] xs = this.dotGridXs;
+        int nx = 0;
+        double fbw = (double)this.bw;
+        for (double x = ox; x < fbw; x = x + step) {
+            xs[nx] = this.bx + (int)Math.Round(x);
+            nx = nx + 1;
+        }
+        double fbh = (double)this.bh;
+        for (double y = oy; y < fbh; y = y + step) {
             int py = this.by + (int)Math.Round(y);
-            for (double x = ox; x < (double)this.bw; x = x + step) {
-                int px = this.bx + (int)Math.Round(x);
-                c.FillRect(px, py, dotSize, dotSize, dotCol);
+            for (int i = 0; i < nx; i = i + 1) {
+                c.FillRect(xs[i], py, dotSize, dotSize, dotCol);
             }
         }
     }
@@ -113,123 +226,189 @@ public partial class WorkflowCanvas {
         }
     }
 
-    private void EnsureEdgePathCache() {
-        WorkflowViewport vp = this.graph.Viewport;
-        bool stale = this.edgeCacheBuiltVersion != this.edgeCacheVersion
-            || this.edgeCacheZoom != vp.Zoom;
-        if (!stale) { return; }
+    private void EnsureEdgeSlotCap(int need) {
+        if (this.edgeValid != null && this.edgeValid.Length >= need) { return; }
+        int cap = this.edgeValid != null && this.edgeValid.Length > 0 ? this.edgeValid.Length : 64;
+        while (cap < need) { cap = cap * 2; }
+        Path2D[] oldPaths = this.edgePathSlots;
+        this.edgeValid = new bool[cap];
+        this.edgeWx0 = new double[cap];
+        this.edgeWy0 = new double[cap];
+        this.edgeWx1 = new double[cap];
+        this.edgeWy1 = new double[cap];
+        this.edgePathSlots = new Path2D[cap];
+        this.labeledEdgeIndices = new int[cap];
+        if (oldPaths != null) {
+            for (int i = 0; i < oldPaths.Length; i = i + 1) {
+                this.edgePathSlots[i] = oldPaths[i];
+            }
+        }
+    }
 
-        this.cachedEdgePaths.Clear();
-        for (int i = 0; i < this.graph.Edges.Count; i = i + 1) {
+    private void EnsureEdgePathCache(long curGroupSig) {
+        WorkflowViewport vp = this.graph.Viewport;
+        bool versionOrZoomStale = this.edgeCacheBuiltVersion != this.edgeCacheVersion
+            || this.edgeCacheZoom != vp.Zoom;
+        int eCount = this.graph.Edges.Count;
+        bool topoStale = !this.edgeArrayReady
+            || this.edgeCacheEdgeCount != eCount
+            || this.edgeCacheGroupSig != curGroupSig;
+        if (!versionOrZoomStale && !topoStale) { return; }
+
+        this.EnsureEdgeSlotCap(eCount > 0 ? eCount : 1);
+        int lblCnt = 0;
+        double zoom = vp.Zoom;
+        for (int i = 0; i < eCount; i = i + 1) {
             WorkflowEdge e = this.graph.Edges[i];
             WorkflowNode src = this.graph.FindNode(e.FromNode);
             WorkflowNode dst = this.graph.FindNode(e.ToNode);
-            if (src == null || dst == null) { continue; }
-            WorkflowGroup srcGrp = this.CollapsedGroupOfNode(src);
-            WorkflowGroup dstGrp = this.CollapsedGroupOfNode(dst);
-            if (srcGrp != null && dstGrp != null && srcGrp.Id == dstGrp.Id) { continue; }
+            if (src == null || dst == null) {
+                this.edgeValid[i] = false;
+                continue;
+            }
+            WorkflowGroup srcGrp = this.CollapsedGroupOfNodePaint(src);
+            WorkflowGroup dstGrp = this.CollapsedGroupOfNodePaint(dst);
+            if (srcGrp != null && dstGrp != null && srcGrp.Id == dstGrp.Id) {
+                this.edgeValid[i] = false;
+                continue;
+            }
             double wx0 = srcGrp != null ? (srcGrp.X + srcGrp.Width) : src.PortAnchorX(true);
             double wy0 = srcGrp != null ? (srcGrp.Y + 18.0) : src.PortAnchorY(true, src.OutputIndexOf(e.FromPort));
             double wx1 = dstGrp != null ? dstGrp.X : dst.PortAnchorX(false);
             double wy1 = dstGrp != null ? (dstGrp.Y + 18.0) : dst.PortAnchorY(false, dst.InputIndexOf(e.ToPort));
-            this.cachedEdgePaths[e.Id] = WorkflowCanvas.BuildCubicEdgePath(
-                wx0 * vp.Zoom, wy0 * vp.Zoom, wx1 * vp.Zoom, wy1 * vp.Zoom, vp.Zoom);
+            this.edgeValid[i] = true;
+            this.edgeWx0[i] = wx0;
+            this.edgeWy0[i] = wy0;
+            this.edgeWx1[i] = wx1;
+            this.edgeWy1[i] = wy1;
+            Path2D slot = this.edgePathSlots[i];
+            if (slot == null) {
+                slot = new Path2D();
+                this.edgePathSlots[i] = slot;
+            }
+            WorkflowCanvas.FillCubicEdgePath(slot, wx0 * zoom, wy0 * zoom, wx1 * zoom, wy1 * zoom, zoom);
+            if (e.Label != null && e.Label != "") {
+                this.labeledEdgeIndices[lblCnt] = i;
+                lblCnt = lblCnt + 1;
+            }
         }
-        this.edgeCacheBuiltVersion = this.edgeCacheVersion;
-        this.edgeCacheZoom = vp.Zoom;
-        this.edgeCacheBuildCount = this.edgeCacheBuildCount + 1;
+        this.labeledEdgeCount = lblCnt;
+        this.edgeArrayReady = true;
+        this.edgeCacheEdgeCount = eCount;
+        this.edgeCacheGroupSig = curGroupSig;
+        if (versionOrZoomStale) {
+            this.edgeCacheBuiltVersion = this.edgeCacheVersion;
+            this.edgeCacheZoom = zoom;
+            this.edgeCacheBuildCount = this.edgeCacheBuildCount + 1;
+        }
     }
 
-    private void PaintEdges(App app, Canvas c, int primaryCol) {
+    private void PaintEdges(App app, Canvas c, int primaryCol, long curGroupSig) {
         StyleBox es = Style.Part(app, "workflow", "edge", "", this.Class, "", Style.SNormal());
         int fallbackCol = es.FgOr(app.theme != null ? app.theme.textTertiary : 0);
         StyleBox ms = Style.Part(app, "workflow", "minimap", "", this.Class, "", Style.SNormal());
         int lblBg = ms.BgOr(app.theme != null ? app.theme.bgPrimary : 0);
         int lblFg = ms.FgOr(app.theme != null ? app.theme.textPrimary : 0);
 
-        this.EnsureEdgePathCache();
+        this.EnsureEdgePathCache(curGroupSig);
         WorkflowViewport vp = this.graph.Viewport;
         bool lod = this.IsLodOverview();
+        double zoom = vp.Zoom;
         double tx = (double)this.bx + vp.X;
         double ty = (double)this.by + vp.Y;
+        double clipMinX = (double)this.bx;
+        double clipMaxX = (double)(this.bx + this.bw);
+        double clipMinY = (double)this.by;
+        double clipMaxY = (double)(this.by + this.bh);
+
+        if (this.paintStrokeSolid == null) {
+            this.paintStrokeSolid = new StrokeStyle(2.1, LineCap.Round, LineJoin.Round);
+            this.paintStrokeGlow = new StrokeStyle(6.1, LineCap.Round, LineJoin.Round);
+            this.paintStrokeAnim = new StrokeStyle(2.1, LineCap.Round, LineJoin.Round);
+            this.paintDash2 = new double[2];
+        }
+        StrokeStyle solidSt = this.paintStrokeSolid;
+        StrokeStyle glowSt = this.paintStrokeGlow;
+        StrokeStyle animSt = this.paintStrokeAnim;
+        double[] dash2 = this.paintDash2;
+        dash2[0] = 8.0 * zoom;
+        dash2[1] = 5.0 * zoom;
+        double animOff = (double)(this.animPhase % 26);
 
         c.SaveTransform();
         c.Translate(tx, ty);
 
-        for (int i = 0; i < this.graph.Edges.Count; i = i + 1) {
-            WorkflowEdge e = this.graph.Edges[i];
-            WorkflowNode src = this.graph.FindNode(e.FromNode);
-            WorkflowNode dst = this.graph.FindNode(e.ToNode);
-            if (src == null || dst == null) { continue; }
-            WorkflowGroup srcGrp = this.CollapsedGroupOfNode(src);
-            WorkflowGroup dstGrp = this.CollapsedGroupOfNode(dst);
-            if (srcGrp != null && dstGrp != null && srcGrp.Id == dstGrp.Id) { continue; }
+        int eCount = this.graph.Edges.Count;
+        bool[] valids = this.edgeValid;
+        double[] arrWx0 = this.edgeWx0;
+        double[] arrWy0 = this.edgeWy0;
+        double[] arrWx1 = this.edgeWx1;
+        double[] arrWy1 = this.edgeWy1;
+        Path2D[] paths = this.edgePathSlots;
+        string selEid = this.selectedEdgeId;
+        string splEid = this.spliceEdgeId;
+        string hovEid = this.hoveredEdgeId;
 
-            double wx0 = srcGrp != null ? (srcGrp.X + srcGrp.Width) : src.PortAnchorX(true);
-            double wy0 = srcGrp != null ? (srcGrp.Y + 18.0) : src.PortAnchorY(true, src.OutputIndexOf(e.FromPort));
-            double wx1 = dstGrp != null ? dstGrp.X : dst.PortAnchorX(false);
-            double wy1 = dstGrp != null ? (dstGrp.Y + 18.0) : dst.PortAnchorY(false, dst.InputIndexOf(e.ToPort));
-
-            double sx0 = tx + wx0 * vp.Zoom;
-            double sy0 = ty + wy0 * vp.Zoom;
-            double sx1 = tx + wx1 * vp.Zoom;
-            double sy1 = ty + wy1 * vp.Zoom;
+        for (int i = 0; i < eCount; i = i + 1) {
+            if (!valids[i]) { continue; }
+            double sx0 = tx + arrWx0[i] * zoom;
+            double sy0 = ty + arrWy0[i] * zoom;
+            double sx1 = tx + arrWx1[i] * zoom;
+            double sy1 = ty + arrWy1[i] * zoom;
 
             // 视口 AABB 裁剪：完全在屏幕外的连线跳过光栅化。
             double minEx = (sx0 < sx1 ? sx0 : sx1) - 120.0;
             double maxEx = (sx0 > sx1 ? sx0 : sx1) + 120.0;
             double minEy = (sy0 < sy1 ? sy0 : sy1) - 40.0;
             double maxEy = (sy0 > sy1 ? sy0 : sy1) + 40.0;
-            if (maxEx < (double)this.bx || minEx > (double)(this.bx + this.bw)
-                || maxEy < (double)this.by || minEy > (double)(this.by + this.bh)) { continue; }
+            if (maxEx < clipMinX || minEx > clipMaxX || maxEy < clipMinY || minEy > clipMaxY) { continue; }
 
-            bool isSel = e.Id == this.selectedEdgeId;
-            bool isSplice = e.Id == this.spliceEdgeId;
-            bool isHov = e.Id == this.hoveredEdgeId;
+            WorkflowEdge e = this.graph.Edges[i];
+            bool isSel = selEid != "" && e.Id == selEid;
+            bool isSplice = splEid != "" && e.Id == splEid;
+            bool isHov = hovEid != "" && e.Id == hovEid;
             int col = e.DataType != "any" ? WorkflowPort.PortColor(e.DataType) : fallbackCol;
             if (isSel || isSplice) { col = primaryCol; }
-            double width = ((isSel || isSplice) ? 3.4 : (isHov ? 2.8 : 2.1)) * vp.Zoom;
+            double width = ((isSel || isSplice) ? 3.4 : (isHov ? 2.8 : 2.1)) * zoom;
             if (width < 1.3) { width = 1.3; }
 
-            Path2D p = this.cachedEdgePaths.ContainsKey(e.Id)
-                ? this.cachedEdgePaths[e.Id]
-                : WorkflowCanvas.BuildCubicEdgePath(wx0 * vp.Zoom, wy0 * vp.Zoom, wx1 * vp.Zoom, wy1 * vp.Zoom, vp.Zoom);
-
+            Path2D p = paths[i];
             if (isSel || isSplice) {
-                c.StrokePath(p, new StrokeStyle(width + 4.0, LineCap.Round, LineJoin.Round),
-                    ColorMath.WithAlpha(primaryCol, 60));
+                glowSt.Width = width + 4.0;
+                c.StrokePath(p, glowSt, ColorMath.WithAlpha(primaryCol, 60));
             }
-            StrokeStyle stroke = new StrokeStyle(width, LineCap.Round, LineJoin.Round);
             if (e.Animated || isSplice) {
-                double[] dash = new double[] { 8.0 * vp.Zoom, 5.0 * vp.Zoom };
-                stroke = stroke.WithDash(dash, (double)(this.animPhase % 26));
+                animSt.Width = width;
+                animSt.Dash = dash2;
+                animSt.DashOffset = animOff;
+                c.StrokePath(p, animSt, col);
+            } else {
+                solidSt.Width = width;
+                c.StrokePath(p, solidSt, col);
             }
-            c.StrokePath(p, stroke, col);
         }
 
         c.RestoreTransform();
 
-        if (!lod) {
-            for (int i = 0; i < this.graph.Edges.Count; i = i + 1) {
+        if (!lod && this.labeledEdgeCount > 0) {
+            int ibx0 = this.bx;
+            int ibx1 = this.bx + this.bw;
+            int iby0 = this.by;
+            int iby1 = this.by + this.bh;
+            for (int k = 0; k < this.labeledEdgeCount; k = k + 1) {
+                int i = this.labeledEdgeIndices[k];
+                if (!valids[i]) { continue; }
                 WorkflowEdge e = this.graph.Edges[i];
                 if (e.Label == null || e.Label == "") { continue; }
-                WorkflowNode src = this.graph.FindNode(e.FromNode);
-                WorkflowNode dst = this.graph.FindNode(e.ToNode);
-                if (src == null || dst == null) { continue; }
-                WorkflowGroup srcGrp = this.CollapsedGroupOfNode(src);
-                WorkflowGroup dstGrp = this.CollapsedGroupOfNode(dst);
-                if (srcGrp != null && dstGrp != null && srcGrp.Id == dstGrp.Id) { continue; }
-                double wx0 = srcGrp != null ? (srcGrp.X + srcGrp.Width) : src.PortAnchorX(true);
-                double wy0 = srcGrp != null ? (srcGrp.Y + 18.0) : src.PortAnchorY(true, src.OutputIndexOf(e.FromPort));
-                double wx1 = dstGrp != null ? dstGrp.X : dst.PortAnchorX(false);
-                double wy1 = dstGrp != null ? (dstGrp.Y + 18.0) : dst.PortAnchorY(false, dst.InputIndexOf(e.ToPort));
-                int mx = (int)Math.Round(tx + (wx0 + wx1) * 0.5 * vp.Zoom);
-                int my = (int)Math.Round(ty + (wy0 + wy1) * 0.5 * vp.Zoom);
-                int col = e.DataType != "any" ? WorkflowPort.PortColor(e.DataType) : fallbackCol;
+                int mx = (int)Math.Round(tx + (arrWx0[i] + arrWx1[i]) * 0.5 * zoom);
+                int my = (int)Math.Round(ty + (arrWy0[i] + arrWy1[i]) * 0.5 * zoom);
+                int ph = 18;
+                if (my + ph / 2 + 2 < iby0 || my - ph / 2 - 2 > iby1) { continue; }
                 int fz = 10;
                 int tw = Canvas.MeasureText(e.Label, fz);
                 int pw = tw + 12;
-                int ph = 18;
+                if (mx + pw / 2 + 2 < ibx0 || mx - pw / 2 - 2 > ibx1) { continue; }
+                int col = e.DataType != "any" ? WorkflowPort.PortColor(e.DataType) : fallbackCol;
                 c.SurfaceRoundRect(mx - pw / 2, my - ph / 2, pw, ph, 9, lblBg, col, 1);
                 c.DrawText(mx - tw / 2, Canvas.CenterTextY(my - ph / 2, ph, fz), e.Label, lblFg, fz);
             }
@@ -310,10 +489,14 @@ public partial class WorkflowCanvas {
         bool isBrutal = app.theme != null && app.theme.brutal != 0;
         WorkflowViewport vp = this.graph.Viewport;
         bool lod = this.IsLodOverview();
+        bool statusResolved = false;
+        int okCol = 0;
+        int errCol = 0;
+        int runCol = 0;
 
         for (int i = 0; i < this.graph.Nodes.Count; i = i + 1) {
             WorkflowNode n = this.graph.Nodes[i];
-            if (this.IsNodeHiddenByCollapsedGroup(n)) { continue; }
+            if (this.CollapsedGroupOfNodePaint(n) != null) { continue; }
             int sx = this.bx + (int)Math.Round(vp.WorldToScreenX(n.X));
             int sy = this.by + (int)Math.Round(vp.WorldToScreenY(n.Y));
             int sw = (int)Math.Round(n.EffectiveWidth() * vp.Zoom);
@@ -321,8 +504,8 @@ public partial class WorkflowCanvas {
             if (sx + sw < this.bx - 24 || sx > this.bx + this.bw + 24
                 || sy + sh < this.by - 24 || sy > this.by + this.bh + 24) { continue; }
 
-            bool selected = this.IsNodeSelected(n.Id);
-            bool hovered = n.Id == this.hoveredNodeId;
+            bool selected = this.IsNodeSelectedPaint(n.Id);
+            bool hovered = this.hoveredNodeId != "" && n.Id == this.hoveredNodeId;
             if (!lod && hovered && !selected) {
                 if (isBrutal) { sx = sx - 1; sy = sy - 1; }
                 else { sy = sy - 1; }
@@ -371,10 +554,13 @@ public partial class WorkflowCanvas {
             c.PopClipRect();
 
             if (n.Status != null && n.Status != "" && n.Status != "idle") {
-                StyleBox ss = Style.Part(app, "workflow", "status", "", this.Class, "", Style.SNormal());
-                int okCol = ss.FgOr(app.theme != null ? app.theme.success : 0);
-                int errCol = ss.BorderOr(app.theme != null ? app.theme.error : 0);
-                int runCol = ss.BgOr(app.theme != null ? app.theme.primary : 0);
+                if (!statusResolved) {
+                    StyleBox ss = Style.Part(app, "workflow", "status", "", this.Class, "", Style.SNormal());
+                    okCol = ss.FgOr(app.theme != null ? app.theme.success : 0);
+                    errCol = ss.BorderOr(app.theme != null ? app.theme.error : 0);
+                    runCol = ss.BgOr(app.theme != null ? app.theme.primary : 0);
+                    statusResolved = true;
+                }
                 int stCol = n.Status == "done" ? okCol : (n.Status == "error" ? errCol : runCol);
                 int sr = (int)Math.Round(4.0 * vp.Zoom);
                 if (sr < 3) { sr = 3; }
@@ -526,7 +712,7 @@ public partial class WorkflowCanvas {
             int nh = (int)Math.Round(n.EstimateHeight() * sc);
             if (nw < 4) { nw = 4; }
             if (nh < 3) { nh = 3; }
-            int col = this.IsNodeSelected(n.Id) ? primaryCol : WorkflowPort.CategoryColor(n.Category);
+            int col = this.IsNodeSelectedPaint(n.Id) ? primaryCol : WorkflowPort.CategoryColor(n.Category);
             c.FillRoundRect(nx, ny, nw, nh, 2, ColorMath.WithAlpha(col, 190));
         }
 
@@ -639,15 +825,20 @@ public partial class WorkflowCanvas {
         maxX = maxX + pad; maxY = maxY + pad;
     }
 
-    public static Path2D BuildCubicEdgePath(double x0, double y0, double x1, double y1, double zoom) {
+    internal static void FillCubicEdgePath(Path2D p, double x0, double y0, double x1, double y1, double zoom) {
+        p.Clear();
         double dx = Math.Abs(x1 - x0);
         double minCtrl = 48.0 * (zoom > 0.2 ? zoom : 0.2);
         double ctrl = dx * 0.45;
         if (ctrl < minCtrl) { ctrl = minCtrl; }
         if (ctrl > 240.0 * (zoom > 0.2 ? zoom : 0.2)) { ctrl = 240.0 * zoom; }
-        Path2D p = new Path2D();
         p.MoveTo(x0, y0);
         p.CubicTo(x0 + ctrl, y0, x1 - ctrl, y1, x1, y1);
+    }
+
+    public static Path2D BuildCubicEdgePath(double x0, double y0, double x1, double y1, double zoom) {
+        Path2D p = new Path2D();
+        WorkflowCanvas.FillCubicEdgePath(p, x0, y0, x1, y1, zoom);
         return p;
     }
 }
