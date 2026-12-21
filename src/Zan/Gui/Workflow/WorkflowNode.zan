@@ -186,8 +186,11 @@ public class WorkflowNode {
         for (int i = 0; i < this.Outputs.Count; i = i + 1) {
             copy.Outputs.Add(this.Outputs[i].Clone());
         }
-        foreach (string k in this.Params.Keys) {
-            copy.Params[k] = this.Params[k];
+        foreach (string k in this.Params) {
+            string pv = "";
+            if (this.Params.TryGetValue(k, out pv)) {
+                copy.Params[k] = pv;
+            }
         }
         return copy;
     }

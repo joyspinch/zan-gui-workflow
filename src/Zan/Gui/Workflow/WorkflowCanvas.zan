@@ -48,6 +48,7 @@ public partial class WorkflowCanvas : Control, AppLoopParticipant {
     public string ContextTargetId;
 
     private List<string> undoStack;
+    private int undoHead;
     private List<string> redoStack;
     private string lastError;
     private string memoryClipboard;
@@ -161,6 +162,7 @@ public partial class WorkflowCanvas : Control, AppLoopParticipant {
         this.ContextTargetId = "";
 
         this.undoStack = new List<string>();
+        this.undoHead = 0;
         this.redoStack = new List<string>();
         this.lastError = "";
         this.memoryClipboard = "";
@@ -337,6 +339,7 @@ public partial class WorkflowCanvas : Control, AppLoopParticipant {
         this.selectedEdgeId = "";
         this.selectedGroupId = "";
         this.undoStack.Clear();
+        this.undoHead = 0;
         this.redoStack.Clear();
         this.lastError = "";
         this.BumpEdgeCache();
@@ -354,21 +357,36 @@ public partial class WorkflowCanvas : Control, AppLoopParticipant {
     public void PushUndoSnapshot() {
         if (this.graph == null) { return; }
         string snap = this.graph.ToJson();
-        if (this.undoStack.Count > 0 && this.undoStack[this.undoStack.Count - 1] == snap) {
+        if (this.undoStack.Count > this.undoHead && this.undoStack[this.undoStack.Count - 1] == snap) {
             return;
         }
+        this.PushUndoRaw(snap);
+    }
+
+    internal void PushUndoRaw(string snap) {
         this.undoStack.Add(snap);
-        if (this.undoStack.Count > WorkflowCanvas.MaxHistory) {
-            this.undoStack.RemoveAt(0);
+        if (this.undoStack.Count - this.undoHead > WorkflowCanvas.MaxHistory) {
+            this.undoStack[this.undoHead] = null;
+            this.undoHead = this.undoHead + 1;
+            if (this.undoHead >= WorkflowCanvas.MaxHistory) {
+                int keep = this.undoStack.Count - this.undoHead;
+                for (int i = 0; i < keep; i = i + 1) {
+                    this.undoStack[i] = this.undoStack[this.undoHead + i];
+                }
+                while (this.undoStack.Count > keep) {
+                    this.undoStack.RemoveAt(this.undoStack.Count - 1);
+                }
+                this.undoHead = 0;
+            }
         }
         this.redoStack.Clear();
     }
 
-    public bool CanUndo() { return this.undoStack.Count > 0; }
+    public bool CanUndo() { return this.undoStack.Count > this.undoHead; }
     public bool CanRedo() { return this.redoStack.Count > 0; }
 
     public bool Undo() {
-        if (this.undoStack.Count == 0 || this.graph == null) { return false; }
+        if (this.undoStack.Count <= this.undoHead || this.graph == null) { return false; }
         this.redoStack.Add(this.graph.ToJson());
         int last = this.undoStack.Count - 1;
         string snap = this.undoStack[last];

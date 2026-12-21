@@ -398,11 +398,7 @@ public partial class WorkflowCanvas {
                 WorkflowEdge created = this.graph.AddEdgeSafe(
                     this.wireFromNode, this.wireFromPort, dstNode, dstPort, out err);
                 if (created != null) {
-                    this.undoStack.Add(snap);
-                    if (this.undoStack.Count > WorkflowCanvas.MaxHistory) {
-                        this.undoStack.RemoveAt(0);
-                    }
-                    this.redoStack.Clear();
+                    this.PushUndoRaw(snap);
                     this.lastError = "";
                     this.BumpEdgeCache();
                     this.Change.Raise(this);
