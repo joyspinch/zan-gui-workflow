@@ -3,7 +3,7 @@ namespace_root = "Zan.Gui.Workflow"
 version = "1.0.0"
 description = "Zero-dependency infinite workflow canvas, WorkflowStudio shell, and ZanWorkflowGraph v1 IR engine for Zan GUI (AI pipelines, video editing, agent orchestration, approval/ETL/IoT flows)"
 author = "Zan Team"
-license = "MIT"
+license = "LicenseRef-Zan-MIT-Custom"
 catalog = "Zan.Gui.Workflow"
 capabilities = ["Clipboard", "File", "Native"]
 
