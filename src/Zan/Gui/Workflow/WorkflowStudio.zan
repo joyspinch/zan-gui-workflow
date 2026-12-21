@@ -286,7 +286,7 @@ public class WorkflowStudio : Control {
                 if (n.Preview != null && n.Preview != "") {
                     sb.Append(WorkflowLang.T("输出：", "Preview: ")); sb.Append(n.Preview); sb.Append("\n");
                 }
-                foreach (string k in n.Params.Keys) {
+                foreach (string k in n.Params) {
                     sb.Append(k); sb.Append(" = "); sb.Append(n.Params[k]); sb.Append("\n");
                 }
                 this.inspectorBody.Text = sb.ToString();

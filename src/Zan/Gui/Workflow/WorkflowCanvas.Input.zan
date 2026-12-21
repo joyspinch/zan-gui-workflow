@@ -665,7 +665,7 @@ public partial class WorkflowCanvas {
             double rdy = ny - this.groupOrigY;
             grp.X = nx;
             grp.Y = ny;
-            foreach (string nid in this.groupChildStartX.Keys) {
+            foreach (string nid in this.groupChildStartX) {
                 WorkflowNode child = this.graph.FindNode(nid);
                 if (child != null) {
                     child.X = this.groupChildStartX[nid] + rdx;

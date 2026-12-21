@@ -95,7 +95,7 @@ public partial class WorkflowGraph {
         w.WritePropertyName("params");
         w.WriteStartObject();
         if (n.Params != null) {
-            foreach (string k in n.Params.Keys) {
+            foreach (string k in n.Params) {
                 w.WriteProperty(k, n.Params[k]);
             }
         }
