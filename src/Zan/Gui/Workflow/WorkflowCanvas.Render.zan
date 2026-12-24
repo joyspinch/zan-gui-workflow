@@ -227,9 +227,11 @@ public partial class WorkflowCanvas {
     }
 
     private void EnsureEdgeSlotCap(int need) {
-        if (this.edgeValid != null && this.edgeValid.Length >= need) { return; }
-        int cap = this.edgeValid != null && this.edgeValid.Length > 0 ? this.edgeValid.Length : 64;
-        while (cap < need) { cap = cap * 2; }
+        if (need <= 0 || (this.edgeValid != null && this.edgeValid.Length >= need)) { return; }
+        long capL = this.edgeValid != null && this.edgeValid.Length > 0 ? (long)this.edgeValid.Length : 64L;
+        while (capL < (long)need) { capL = capL * 2L; }
+        if (capL > 2147483647L) { capL = (long)need; }
+        int cap = (int)capL;
         Path2D[] oldPaths = this.edgePathSlots;
         this.edgeValid = new bool[cap];
         this.edgeWx0 = new double[cap];
