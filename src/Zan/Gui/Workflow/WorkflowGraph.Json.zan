@@ -315,10 +315,12 @@ public partial class WorkflowGraph {
         }
         for (int i = 0; i < frag.Edges.Count; i = i + 1) {
             WorkflowEdge e = frag.Edges[i];
-            if (idMap.ContainsKey(e.FromNode) && idMap.ContainsKey(e.ToNode)) {
+            string mappedFrom = null;
+            string mappedTo = null;
+            if (idMap.TryGetValue(e.FromNode, out mappedFrom) && idMap.TryGetValue(e.ToNode, out mappedTo)) {
                 string err = "";
                 WorkflowEdge added = this.AddEdgeSafe(
-                    idMap[e.FromNode], e.FromPort, idMap[e.ToNode], e.ToPort, out err);
+                    mappedFrom, e.FromPort, mappedTo, e.ToPort, out err);
                 if (added != null && e.Label != "") { added.Label = e.Label; }
             }
         }

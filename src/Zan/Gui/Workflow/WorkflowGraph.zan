@@ -323,8 +323,9 @@ public partial class WorkflowGraph {
                 string nid = layer[i];
                 for (int j = 0; j < this.Edges.Count; j = j + 1) {
                     WorkflowEdge e = this.Edges[j];
-                    if (e.FromNode == nid && indeg.ContainsKey(e.ToNode)) {
-                        int d = indeg[e.ToNode] - 1;
+                    int curDeg = 0;
+                    if (e.FromNode == nid && indeg.TryGetValue(e.ToNode, out curDeg)) {
+                        int d = curDeg - 1;
                         indeg[e.ToNode] = d > 0 ? d : 0;
                     }
                 }

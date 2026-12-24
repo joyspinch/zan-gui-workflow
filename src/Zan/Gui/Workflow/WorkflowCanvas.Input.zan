@@ -548,8 +548,9 @@ public partial class WorkflowCanvas {
         if (this.selectedNodes.Count == 1) {
             string nid = this.selectedNodes[0];
             WorkflowNode n = this.graph.FindNode(nid);
-            if (n != null && this.nodeDragStartX.ContainsKey(nid)) {
-                double rawX = this.nodeDragStartX[nid] + dx;
+            double startX = 0.0;
+            if (n != null && this.nodeDragStartX.TryGetValue(nid, out startX)) {
+                double rawX = startX + dx;
                 double rawY = this.nodeDragStartY[nid] + dy;
                 if (this.SmartSnap) {
                     double sx = rawX; double sy = rawY;
@@ -568,8 +569,9 @@ public partial class WorkflowCanvas {
             for (int i = 0; i < this.selectedNodes.Count; i = i + 1) {
                 string nid = this.selectedNodes[i];
                 WorkflowNode n = this.graph.FindNode(nid);
-                if (n != null && this.nodeDragStartX.ContainsKey(nid)) {
-                    n.X = this.SnapCoord(this.nodeDragStartX[nid] + dx);
+                double startX = 0.0;
+                if (n != null && this.nodeDragStartX.TryGetValue(nid, out startX)) {
+                    n.X = this.SnapCoord(startX + dx);
                     n.Y = this.SnapCoord(this.nodeDragStartY[nid] + dy);
                 }
             }

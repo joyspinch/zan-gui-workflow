@@ -67,8 +67,9 @@ public class WorkflowPort {
     // 端口语义色（ARGB），与 AdminUI PORT_TYPE_META 保持一致，并内置 Office 办公数据类型扩展。
     public static int PortColor(string dataType) {
         string norm = WorkflowPort.NormalizeDataType(dataType);
-        if (WorkflowPort.customPortColors.ContainsKey(norm)) {
-            return WorkflowPort.customPortColors[norm];
+        int customColor = 0;
+        if (WorkflowPort.customPortColors.TryGetValue(norm, out customColor)) {
+            return customColor;
         }
         if (norm == "text") { return unchecked((int)0xFF2563EB); }
         if (norm == "json") { return unchecked((int)0xFF0891B2); }
@@ -87,8 +88,9 @@ public class WorkflowPort {
     // 节点分类色条（ARGB），与 AdminUI 分类色彩一致。
     public static int CategoryColor(string category) {
         string norm = category == null ? "" : category.Trim().ToLower();
-        if (WorkflowPort.customCategoryColors.ContainsKey(norm)) {
-            return WorkflowPort.customCategoryColors[norm];
+        int customCatColor = 0;
+        if (WorkflowPort.customCategoryColors.TryGetValue(norm, out customCatColor)) {
+            return customCatColor;
         }
         if (norm == "trigger") { return unchecked((int)0xFF2563EB); }
         if (norm == "ai") { return unchecked((int)0xFF7C3AED); }
