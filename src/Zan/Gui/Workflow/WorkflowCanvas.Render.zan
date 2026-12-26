@@ -95,7 +95,7 @@ public partial class WorkflowCanvas {
         return this.paintSelSet != null && this.paintSelSet.Contains(nodeId);
     }
 
-    private WorkflowGroup CollapsedGroupOfNodePaint(WorkflowNode node) {
+    private WorkflowGroup? CollapsedGroupOfNodePaint(WorkflowNode node) {
         if (node == null || this.paintCollapsedGroups == null) { return null; }
         int cCount = this.paintCollapsedGroups.Count;
         if (cCount == 0) { return null; }
@@ -262,14 +262,14 @@ public partial class WorkflowCanvas {
         double zoom = vp.Zoom;
         for (int i = 0; i < eCount; i = i + 1) {
             WorkflowEdge e = this.graph.Edges[i];
-            WorkflowNode src = this.graph.FindNode(e.FromNode);
-            WorkflowNode dst = this.graph.FindNode(e.ToNode);
+            WorkflowNode? src = this.graph.FindNode(e.FromNode);
+            WorkflowNode? dst = this.graph.FindNode(e.ToNode);
             if (src == null || dst == null) {
                 this.edgeValid[i] = false;
                 continue;
             }
-            WorkflowGroup srcGrp = this.CollapsedGroupOfNodePaint(src);
-            WorkflowGroup dstGrp = this.CollapsedGroupOfNodePaint(dst);
+            WorkflowGroup? srcGrp = this.CollapsedGroupOfNodePaint(src);
+            WorkflowGroup? dstGrp = this.CollapsedGroupOfNodePaint(dst);
             if (srcGrp != null && dstGrp != null && srcGrp.Id == dstGrp.Id) {
                 this.edgeValid[i] = false;
                 continue;
@@ -465,7 +465,7 @@ public partial class WorkflowCanvas {
 
     private void PaintDraftWire(Canvas c) {
         if (this.dragMode != 3 || this.graph == null) { return; }
-        WorkflowNode src = this.graph.FindNode(this.wireFromNode);
+        WorkflowNode? src = this.graph.FindNode(this.wireFromNode);
         if (src == null) { return; }
         WorkflowViewport vp = this.graph.Viewport;
         int outIdx = src.OutputIndexOf(this.wireFromPort);

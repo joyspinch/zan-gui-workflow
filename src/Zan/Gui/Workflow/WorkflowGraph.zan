@@ -31,9 +31,11 @@ public partial class WorkflowGraph {
         this.Edges = new List<WorkflowEdge>();
         this.Groups = new List<WorkflowGroup>();
         this.idSeq = 1;
+        this.nodeIdxMap = new Dictionary<string, int>();
         this.nodeIdxCount = -1;
         this.nodeFirstId = "";
         this.nodeLastId = "";
+        this.edgeIdxMap = new Dictionary<string, int>();
         this.edgeIdxCount = -1;
         this.edgeFirstId = "";
         this.edgeLastId = "";
@@ -90,7 +92,7 @@ public partial class WorkflowGraph {
         return cand;
     }
 
-    public WorkflowNode FindNode(string id) {
+    public WorkflowNode? FindNode(string id) {
         if (id == null || id == "") { return null; }
         int n = this.Nodes.Count;
         if (n == 0) { return null; }
@@ -112,7 +114,7 @@ public partial class WorkflowGraph {
         return null;
     }
 
-    public WorkflowEdge FindEdge(string id) {
+    public WorkflowEdge? FindEdge(string id) {
         if (id == null || id == "") { return null; }
         int n = this.Edges.Count;
         if (n == 0) { return null; }
@@ -134,7 +136,7 @@ public partial class WorkflowGraph {
         return null;
     }
 
-    public WorkflowNode AddNode(WorkflowNode node) {
+    public WorkflowNode? AddNode(WorkflowNode? node) {
         if (node == null) { return null; }
         if (node.Id == null || node.Id == "" || this.FindNode(node.Id) != null) {
             node.Id = this.NextId("node");
@@ -228,21 +230,21 @@ public partial class WorkflowGraph {
     }
 
     // 带类型校验、防自环、防成环、单输入替换语义的安全连线接口。
-    public WorkflowEdge AddEdgeSafe(string fromNodeId, string fromPortId,
+    public WorkflowEdge? AddEdgeSafe(string fromNodeId, string fromPortId,
                                     string toNodeId, string toPortId, out string error) {
         error = "";
         if (fromNodeId == toNodeId) {
             error = WorkflowLang.T("不能将节点连接到自身", "Cannot connect a node to itself");
             return null;
         }
-        WorkflowNode src = this.FindNode(fromNodeId);
-        WorkflowNode dst = this.FindNode(toNodeId);
+        WorkflowNode? src = this.FindNode(fromNodeId);
+        WorkflowNode? dst = this.FindNode(toNodeId);
         if (src == null || dst == null) {
             error = WorkflowLang.T("源节点或目标节点不存在", "Source or target node does not exist");
             return null;
         }
-        WorkflowPort outPort = src.FindOutput(fromPortId);
-        WorkflowPort inPort = dst.FindInput(toPortId);
+        WorkflowPort? outPort = src.FindOutput(fromPortId);
+        WorkflowPort? inPort = dst.FindInput(toPortId);
         if (outPort == null || inPort == null) {
             error = WorkflowLang.T("源端口或目标端口不存在", "Source or target port does not exist");
             return null;
@@ -344,7 +346,7 @@ public partial class WorkflowGraph {
             double y = startY;
             double maxW = WorkflowNode.DefaultWidth;
             for (int r = 0; r < layer.Count; r = r + 1) {
-                WorkflowNode n = this.FindNode(layer[r]);
+                WorkflowNode? n = this.FindNode(layer[r]);
                 if (n == null) { continue; }
                 n.X = WorkflowViewport.Snap(x, 20);
                 n.Y = WorkflowViewport.Snap(y, 20);
@@ -456,8 +458,8 @@ public partial class WorkflowGraph {
         List<string> hits = new List<string>();
         for (int i = 0; i < this.Edges.Count; i = i + 1) {
             WorkflowEdge e = this.Edges[i];
-            WorkflowNode src = this.FindNode(e.FromNode);
-            WorkflowNode dst = this.FindNode(e.ToNode);
+            WorkflowNode? src = this.FindNode(e.FromNode);
+            WorkflowNode? dst = this.FindNode(e.ToNode);
             if (src == null || dst == null) { continue; }
             double px0 = src.PortAnchorX(true);
             double py0 = src.PortAnchorY(true, src.OutputIndexOf(e.FromPort));
@@ -496,11 +498,11 @@ public partial class WorkflowGraph {
         for (int i = 0; i < this.Edges.Count; i = i + 1) {
             WorkflowEdge e = this.Edges[i];
             if (e.FromNode == node.Id || e.ToNode == node.Id) { continue; }
-            WorkflowNode src = this.FindNode(e.FromNode);
-            WorkflowNode dst = this.FindNode(e.ToNode);
+            WorkflowNode? src = this.FindNode(e.FromNode);
+            WorkflowNode? dst = this.FindNode(e.ToNode);
             if (src == null || dst == null) { continue; }
-            WorkflowPort sp = src.FindOutput(e.FromPort);
-            WorkflowPort dp = dst.FindInput(e.ToPort);
+            WorkflowPort? sp = src.FindOutput(e.FromPort);
+            WorkflowPort? dp = dst.FindInput(e.ToPort);
             if (sp == null || dp == null) { continue; }
             if (this.FindCompatInput(node, sp.DataType) == null
                 || this.FindCompatOutput(node, dp.DataType) == null) { continue; }
@@ -531,17 +533,17 @@ public partial class WorkflowGraph {
 
     // 节点插队：将 nodeId 串入 edgeId，变为 A -> node -> B。
     public bool SpliceNodeIntoEdge(string nodeId, string edgeId) {
-        WorkflowEdge edge = this.FindEdge(edgeId);
-        WorkflowNode node = this.FindNode(nodeId);
+        WorkflowEdge? edge = this.FindEdge(edgeId);
+        WorkflowNode? node = this.FindNode(nodeId);
         if (edge == null || node == null) { return false; }
-        WorkflowNode src = this.FindNode(edge.FromNode);
-        WorkflowNode dst = this.FindNode(edge.ToNode);
+        WorkflowNode? src = this.FindNode(edge.FromNode);
+        WorkflowNode? dst = this.FindNode(edge.ToNode);
         if (src == null || dst == null) { return false; }
-        WorkflowPort sp = src.FindOutput(edge.FromPort);
-        WorkflowPort dp = dst.FindInput(edge.ToPort);
+        WorkflowPort? sp = src.FindOutput(edge.FromPort);
+        WorkflowPort? dp = dst.FindInput(edge.ToPort);
         if (sp == null || dp == null) { return false; }
-        WorkflowPort cin = this.FindCompatInput(node, sp.DataType);
-        WorkflowPort cout = this.FindCompatOutput(node, dp.DataType);
+        WorkflowPort? cin = this.FindCompatInput(node, sp.DataType);
+        WorkflowPort? cout = this.FindCompatOutput(node, dp.DataType);
         if (cin == null || cout == null) { return false; }
 
         string fromNode = edge.FromNode;
@@ -557,8 +559,8 @@ public partial class WorkflowGraph {
 
         string err1 = "";
         string err2 = "";
-        WorkflowEdge e1 = this.AddEdgeSafe(fromNode, fromPort, nodeId, cin.Id, out err1);
-        WorkflowEdge e2 = e1 != null ? this.AddEdgeSafe(nodeId, cout.Id, toNode, toPort, out err2) : null;
+        WorkflowEdge? e1 = this.AddEdgeSafe(fromNode, fromPort, nodeId, cin.Id, out err1);
+        WorkflowEdge? e2 = e1 != null ? this.AddEdgeSafe(nodeId, cout.Id, toNode, toPort, out err2) : null;
         if (e1 == null || e2 == null) {
             this.Edges.Clear();
             for (int i = 0; i < backup.Count; i = i + 1) { this.Edges.Add(backup[i]); }
@@ -599,12 +601,12 @@ public partial class WorkflowGraph {
     }
 
     // 一键将选中节点编组（Ctrl+G）。
-    public WorkflowGroup GroupSelectedNodes(List<string> nodeIds, string title) {
+    public WorkflowGroup? GroupSelectedNodes(List<string> nodeIds, string title) {
         if (nodeIds == null || nodeIds.Count == 0) { return null; }
         bool hasAny = false;
         double minX = 0.0; double minY = 0.0; double maxX = 0.0; double maxY = 0.0;
         for (int i = 0; i < nodeIds.Count; i = i + 1) {
-            WorkflowNode n = this.FindNode(nodeIds[i]);
+            WorkflowNode? n = this.FindNode(nodeIds[i]);
             if (n == null) { continue; }
             double x0 = n.X; double y0 = n.Y;
             double x1 = n.X + n.EffectiveWidth();
@@ -631,14 +633,14 @@ public partial class WorkflowGraph {
         return grp;
     }
 
-    private WorkflowPort FindCompatInput(WorkflowNode node, string srcType) {
+    private WorkflowPort? FindCompatInput(WorkflowNode node, string srcType) {
         for (int i = 0; i < node.Inputs.Count; i = i + 1) {
             if (WorkflowPort.CanConnect(srcType, node.Inputs[i].DataType)) { return node.Inputs[i]; }
         }
         return null;
     }
 
-    private WorkflowPort FindCompatOutput(WorkflowNode node, string dstType) {
+    private WorkflowPort? FindCompatOutput(WorkflowNode node, string dstType) {
         for (int i = 0; i < node.Outputs.Count; i = i + 1) {
             if (WorkflowPort.CanConnect(node.Outputs[i].DataType, dstType)) { return node.Outputs[i]; }
         }

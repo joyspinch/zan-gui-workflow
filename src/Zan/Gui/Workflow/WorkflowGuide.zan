@@ -40,8 +40,8 @@ public class WorkflowGuide {
 
         double bestDx = threshold + 1.0;
         double bestDy = threshold + 1.0;
-        WorkflowGuide gx = null;
-        WorkflowGuide gy = null;
+        WorkflowGuide? gx = null;
+        WorkflowGuide? gy = null;
 
         for (int nIdx = 0; nIdx < allNodes.Count; nIdx = nIdx + 1) {
             WorkflowNode other = allNodes[nIdx];

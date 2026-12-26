@@ -100,7 +100,7 @@ public partial class WorkflowCanvas {
         }
 
         // 4. 命中节点
-        WorkflowNode hitNode = this.HitNode(wx, wy);
+        WorkflowNode? hitNode = this.HitNode(wx, wy);
         if (hitNode != null) {
             this.selectedGroupId = "";
             bool shift = Modifiers.HasShift(e.modifiers);
@@ -137,7 +137,7 @@ public partial class WorkflowCanvas {
                 this.nodeDragStartX.Clear();
                 this.nodeDragStartY.Clear();
                 for (int i = 0; i < this.selectedNodes.Count; i = i + 1) {
-                    WorkflowNode sn = this.graph.FindNode(this.selectedNodes[i]);
+                    WorkflowNode? sn = this.graph.FindNode(this.selectedNodes[i]);
                     if (sn != null) {
                         this.nodeDragStartX[sn.Id] = sn.X;
                         this.nodeDragStartY[sn.Id] = sn.Y;
@@ -160,7 +160,7 @@ public partial class WorkflowCanvas {
 
         // 6. 命中分组标题栏（拖整组 / 双击折叠）或右下角缩放把手
         int grpHitMode = 0;
-        WorkflowGroup hitGrp = this.HitGroupHandle(wx, wy, out grpHitMode);
+        WorkflowGroup? hitGrp = this.HitGroupHandle(wx, wy, out grpHitMode);
         if (hitGrp != null && !this.ReadOnly) {
             this.selectedGroupId = hitGrp.Id;
             this.selectedNodes.Clear();
@@ -263,7 +263,7 @@ public partial class WorkflowCanvas {
                 nextPOut = false;
             }
         }
-        WorkflowNode hn = (nextHud < 0 && !nextMini && nextPNode == "") ? this.HitNode(wx, wy) : null;
+        WorkflowNode? hn = (nextHud < 0 && !nextMini && nextPNode == "") ? this.HitNode(wx, wy) : null;
         string nextNode = hn != null ? hn.Id : "";
         string nextEdge = (nextHud < 0 && !nextMini && nextPNode == "" && nextNode == "")
             ? this.HitEdge(localX, localY) : "";
@@ -320,7 +320,7 @@ public partial class WorkflowCanvas {
         this.ContextWorldX = wx;
         this.ContextWorldY = wy;
 
-        WorkflowNode hitNode = this.HitNode(wx, wy);
+        WorkflowNode? hitNode = this.HitNode(wx, wy);
         if (hitNode != null) {
             if (!this.IsNodeSelected(hitNode.Id)) {
                 this.selectedNodes.Clear();
@@ -344,7 +344,7 @@ public partial class WorkflowCanvas {
             return;
         }
         int grpMode = 0;
-        WorkflowGroup hitGrp = this.HitGroupHandle(wx, wy, out grpMode);
+        WorkflowGroup? hitGrp = this.HitGroupHandle(wx, wy, out grpMode);
         if (hitGrp != null) {
             this.selectedGroupId = hitGrp.Id;
             this.selectedNodes.Clear();
@@ -395,7 +395,7 @@ public partial class WorkflowCanvas {
             if (this.HitPort(wx, wy, false, out dstNode, out dstPort, out dstType)) {
                 string snap = this.graph.ToJson();
                 string err = "";
-                WorkflowEdge created = this.graph.AddEdgeSafe(
+                WorkflowEdge? created = this.graph.AddEdgeSafe(
                     this.wireFromNode, this.wireFromPort, dstNode, dstPort, out err);
                 if (created != null) {
                     this.PushUndoRaw(snap);
@@ -547,7 +547,7 @@ public partial class WorkflowCanvas {
         this.spliceEdgeId = "";
         if (this.selectedNodes.Count == 1) {
             string nid = this.selectedNodes[0];
-            WorkflowNode n = this.graph.FindNode(nid);
+            WorkflowNode? n = this.graph.FindNode(nid);
             double startX = 0.0;
             if (n != null && this.nodeDragStartX.TryGetValue(nid, out startX)) {
                 double rawX = startX + dx;
@@ -568,7 +568,7 @@ public partial class WorkflowCanvas {
         } else {
             for (int i = 0; i < this.selectedNodes.Count; i = i + 1) {
                 string nid = this.selectedNodes[i];
-                WorkflowNode n = this.graph.FindNode(nid);
+                WorkflowNode? n = this.graph.FindNode(nid);
                 double startX = 0.0;
                 if (n != null && this.nodeDragStartX.TryGetValue(nid, out startX)) {
                     n.X = this.SnapCoord(startX + dx);
@@ -599,7 +599,7 @@ public partial class WorkflowCanvas {
         }
     }
 
-    private WorkflowGroup HitGroupHandle(double wx, double wy, out int hitMode) {
+    private WorkflowGroup? HitGroupHandle(double wx, double wy, out int hitMode) {
         hitMode = 0;
         for (int i = this.graph.Groups.Count - 1; i >= 0; i = i - 1) {
             WorkflowGroup g = this.graph.Groups[i];
@@ -651,7 +651,7 @@ public partial class WorkflowCanvas {
             this.groupMoved = true;
         }
         if (!this.groupMoved) { return; }
-        WorkflowGroup grp = null;
+        WorkflowGroup? grp = null;
         for (int i = 0; i < this.graph.Groups.Count; i = i + 1) {
             if (this.graph.Groups[i].Id == this.activeGroupId) { grp = this.graph.Groups[i]; break; }
         }
@@ -664,7 +664,7 @@ public partial class WorkflowCanvas {
             grp.X = nx;
             grp.Y = ny;
             foreach (string nid in this.groupChildStartX) {
-                WorkflowNode child = this.graph.FindNode(nid);
+                WorkflowNode? child = this.graph.FindNode(nid);
                 if (child != null) {
                     child.X = this.groupChildStartX[nid] + rdx;
                     child.Y = this.groupChildStartY[nid] + rdy;
@@ -721,7 +721,7 @@ public partial class WorkflowCanvas {
         this.Select.Raise(this);
     }
 
-    private WorkflowNode HitNode(double wx, double wy) {
+    private WorkflowNode? HitNode(double wx, double wy) {
         for (int i = this.graph.Nodes.Count - 1; i >= 0; i = i - 1) {
             WorkflowNode n = this.graph.Nodes[i];
             if (this.IsNodeHiddenByCollapsedGroup(n)) { continue; }
@@ -765,8 +765,8 @@ public partial class WorkflowCanvas {
         double threshold2 = 49.0;
         for (int i = this.graph.Edges.Count - 1; i >= 0; i = i - 1) {
             WorkflowEdge e = this.graph.Edges[i];
-            WorkflowNode src = this.graph.FindNode(e.FromNode);
-            WorkflowNode dst = this.graph.FindNode(e.ToNode);
+            WorkflowNode? src = this.graph.FindNode(e.FromNode);
+            WorkflowNode? dst = this.graph.FindNode(e.ToNode);
             if (src == null || dst == null) { continue; }
             double x0 = vp.WorldToScreenX(src.PortAnchorX(true));
             double y0 = vp.WorldToScreenY(src.PortAnchorY(true, src.OutputIndexOf(e.FromPort)));

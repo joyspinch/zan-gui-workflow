@@ -196,6 +196,20 @@ public partial class WorkflowCanvas : Control, AppLoopParticipant {
         this.lastTickMs = 0;
         this.cachedEdgePaths = new Dict<string, Path2D>();
         this.animPhase = 0;
+        this.dotGridXs = new int[0];
+        this.paintSelSet = new HashSet<string>();
+        this.paintCollapsedGroups = new List<WorkflowGroup>();
+        this.edgeValid = new bool[0];
+        this.edgeWx0 = new double[0];
+        this.edgeWy0 = new double[0];
+        this.edgeWx1 = new double[0];
+        this.edgeWy1 = new double[0];
+        this.edgePathSlots = new Path2D[0];
+        this.labeledEdgeIndices = new int[0];
+        this.paintStrokeSolid = new StrokeStyle(2.1, LineCap.Round, LineJoin.Round);
+        this.paintStrokeGlow = new StrokeStyle(6.1, LineCap.Round, LineJoin.Round);
+        this.paintStrokeAnim = new StrokeStyle(2.1, LineCap.Round, LineJoin.Round);
+        this.paintDash2 = new double[2];
 
         this.SnapToGrid = true;
         this.SmartSnap = true;
@@ -259,7 +273,7 @@ public partial class WorkflowCanvas : Control, AppLoopParticipant {
     public bool IsLodOverview() { return this.graph != null && this.graph.Viewport.Zoom < WorkflowCanvas.LodOverviewZoom; }
 
     // 折叠分组子图查询：若节点中心落在某个已折叠分组内，返回该分组（隐藏节点并收束外部连线）。
-    public WorkflowGroup CollapsedGroupOfNode(WorkflowNode node) {
+    public WorkflowGroup? CollapsedGroupOfNode(WorkflowNode node) {
         if (node == null || this.graph == null || this.graph.Groups.Count == 0) { return null; }
         double cx = node.X + node.EffectiveWidth() * 0.5;
         double cy = node.Y + node.EstimateHeight() * 0.5;
@@ -366,7 +380,7 @@ public partial class WorkflowCanvas : Control, AppLoopParticipant {
     internal void PushUndoRaw(string snap) {
         this.undoStack.Add(snap);
         if (this.undoStack.Count - this.undoHead > WorkflowCanvas.MaxHistory) {
-            this.undoStack[this.undoHead] = null;
+            this.undoStack[this.undoHead] = "";
             this.undoHead = this.undoHead + 1;
             if (this.undoHead >= WorkflowCanvas.MaxHistory) {
                 int keep = this.undoStack.Count - this.undoHead;
@@ -563,10 +577,10 @@ public partial class WorkflowCanvas : Control, AppLoopParticipant {
         return changed;
     }
 
-    public WorkflowGroup GroupSelection() {
+    public WorkflowGroup? GroupSelection() {
         if (this.ReadOnly || this.graph == null || this.selectedNodes.Count == 0) { return null; }
         this.PushUndoSnapshot();
-        WorkflowGroup grp = this.graph.GroupSelectedNodes(this.selectedNodes, "");
+        WorkflowGroup? grp = this.graph.GroupSelectedNodes(this.selectedNodes, "");
         if (grp != null) {
             this.selectedGroupId = grp.Id;
             this.Change.Raise(this);
@@ -575,9 +589,9 @@ public partial class WorkflowCanvas : Control, AppLoopParticipant {
         return grp;
     }
 
-    public WorkflowNode DuplicateSelected() {
+    public WorkflowNode? DuplicateSelected() {
         if (this.ReadOnly || this.graph == null || this.selectedNodes.Count == 0) { return null; }
-        WorkflowNode src = this.graph.FindNode(this.selectedNodes[0]);
+        WorkflowNode? src = this.graph.FindNode(this.selectedNodes[0]);
         if (src == null) { return null; }
         this.PushUndoSnapshot();
         WorkflowNode copy = src.Clone();
@@ -644,7 +658,7 @@ public partial class WorkflowCanvas : Control, AppLoopParticipant {
     // 将无头 Zan.Workflow.WorkflowRunner 的运行事件实时投影到画布节点状态/进度/预览上。
     public void ApplyRunEvent(WorkflowRunEvent evt) {
         if (evt == null || this.graph == null || evt.NodeId == "") { return; }
-        WorkflowNode n = this.graph.FindNode(evt.NodeId);
+        WorkflowNode? n = this.graph.FindNode(evt.NodeId);
         if (n == null) { return; }
         n.Status = evt.Status;
         n.Progress = evt.Progress;

@@ -116,14 +116,14 @@ public class WorkflowNode {
         return this;
     }
 
-    public WorkflowPort FindInput(string portId) {
+    public WorkflowPort? FindInput(string portId) {
         for (int i = 0; i < this.Inputs.Count; i = i + 1) {
             if (this.Inputs[i].Id == portId) { return this.Inputs[i]; }
         }
         return null;
     }
 
-    public WorkflowPort FindOutput(string portId) {
+    public WorkflowPort? FindOutput(string portId) {
         for (int i = 0; i < this.Outputs.Count; i = i + 1) {
             if (this.Outputs[i].Id == portId) { return this.Outputs[i]; }
         }

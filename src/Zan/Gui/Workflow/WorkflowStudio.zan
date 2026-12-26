@@ -229,7 +229,7 @@ public class WorkflowStudio : Control {
         }
     }
 
-    public WorkflowNode SpawnTemplateNode(string category) {
+    public WorkflowNode? SpawnTemplateNode(string category) {
         WorkflowGraph g = this.canvas.Graph();
         if (g == null) { return null; }
         this.canvas.PushUndoSnapshot();
@@ -239,7 +239,7 @@ public class WorkflowStudio : Control {
         double wx = WorkflowViewport.Snap(cx + jitter, 20);
         double wy = WorkflowViewport.Snap(cy + jitter, 20);
 
-        WorkflowNode n = null;
+        WorkflowNode n;
         if (category == "trigger") {
             n = new WorkflowNode("", "http_trigger", "trigger", WorkflowLang.T("事件触发器", "Trigger"), wx, wy)
                 .WithSubtitle("HTTP / Webhook / Cron")
@@ -277,7 +277,7 @@ public class WorkflowStudio : Control {
         WorkflowGraph g = this.canvas.Graph();
         string selId = this.canvas.SelectedNodeId();
         if (selId != "") {
-            WorkflowNode n = g.FindNode(selId);
+            WorkflowNode? n = g.FindNode(selId);
             if (n != null) {
                 StringBuilder sb = new StringBuilder();
                 sb.Append(n.Title); sb.Append("\n");
