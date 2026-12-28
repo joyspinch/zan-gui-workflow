@@ -1,7 +1,7 @@
 name = "Zan.Gui.Workflow"
 namespace_root = "Zan.Gui.Workflow"
 version = "2.0.0"
-description = "Infinite workflow canvas, WorkflowStudio, and ZanWorkflowGraph v1 IR engine on Zan.Gui v2 CustomWidget"
+description = "Infinite workflow canvas, WorkflowStudio, and ZanWorkflowGraph v1 IR engine on Zan.Gui CustomWidget"
 author = "Zan Team"
 license = "LicenseRef-Zan-MIT-Custom"
 catalog = "Zan.Gui.Workflow"

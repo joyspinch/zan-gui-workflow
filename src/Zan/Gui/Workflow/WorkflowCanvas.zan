@@ -5,7 +5,7 @@ using Zan.Workflow;
 
 namespace Zan.Gui.Workflow;
 
-// 无限画布工作流编辑器控件（Zan.Gui v2 CustomWidget 实现）：
+// 无限画布工作流编辑器控件（Zan.Gui CustomWidget 实现）：
 // 支持指针锚点缩放、平移画布、节点拖拽与 20px 网格吸附、端口拖拽贝塞尔连线、
 // Alt 划断连线、节点插队、缝合删除、分组折叠、Undo/Redo、ZanWorkflowGraph v1 JSON 互导与 WorkflowRunner 真引擎执行。
 public class WorkflowCanvas : CustomWidget {
@@ -576,7 +576,7 @@ public class WorkflowCanvas : CustomWidget {
         }
     }
 
-    // ---- 渲染管线（Zan.Gui v2 PaintContext） ----
+    // ---- 渲染管线（Zan.Gui PaintContext） ----
     private int CategoryColor(string cat, Theme theme) {
         if (cat == "trigger") { return theme.Success; }
         if (cat == "ai") { return theme.Accent; }

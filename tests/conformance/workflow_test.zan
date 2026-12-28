@@ -4,7 +4,7 @@ using Zan.Gui;
 using Zan.Gui.Core;
 using Zan.Gui.Workflow;
 
-namespace WorkflowV2Test;
+namespace WorkflowTest;
 
 public static class Program {
     public static int Main() {
@@ -44,7 +44,7 @@ public static class Program {
         studio.Paint(ctx, theme, 0, 0, 1024, 640, 100);
         if (ctx.CommandCount <= 20) { Console.WriteLine("FAIL paint cmds=" + ctx.CommandCount.ToString()); return 1; }
 
-        Console.WriteLine("PASS workflow_v2 (nodes=" + canvas.Graph().Nodes.Count.ToString()
+        Console.WriteLine("PASS workflow (nodes=" + canvas.Graph().Nodes.Count.ToString()
             + ", run=" + firstRun.ToString() + ", cacheHits=" + secondHits.ToString()
             + ", drawCmds=" + ctx.CommandCount.ToString() + ")");
         return 0;

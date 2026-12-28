@@ -6,7 +6,7 @@ using Zan.Workflow;
 
 namespace Zan.Gui.Workflow;
 
-// 开箱即用的桌面工作流工作台（Zan.Gui v2 CustomWidget 复合壳）：
+// 开箱即用的桌面工作流工作台（Zan.Gui CustomWidget 复合壳）：
 // 顶部工具栏 + 左侧节点库 + 中央 WorkflowCanvas + 右侧属性检查器 + WorkflowRunner 缓存执行引擎。
 public class WorkflowStudio : CustomWidget {
     private WorkflowCanvas canvas = new WorkflowCanvas();
