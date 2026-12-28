@@ -1,331 +1,95 @@
 using System;
 using System.Collections.Generic;
 using Zan.Gui;
-using Zan.Gui.Backend;
-using Zan.Gui.Graphics.Vector;
 using Zan.Workflow;
 
 namespace Zan.Gui.Workflow;
 
-// 桌面原生无限画布工作流编辑器控件（StyleType == "workflow"，零外部依赖，
-// 支持指针锚点缩放、智能对齐吸附、插队连线、缝合删除、Alt 划断连线、真分组折叠、
-// 系统剪贴板跨端互贴、LOD 语义缩放、零重建平移边缓存、相机缓动与真执行引擎接入）。
-public partial class WorkflowCanvas : Control, AppLoopParticipant {
-    public override string Kind() { return "WorkflowCanvas"; }
+// 无限画布工作流编辑器控件（Zan.Gui v2 CustomWidget 实现）：
+// 支持指针锚点缩放、平移画布、节点拖拽与 20px 网格吸附、端口拖拽贝塞尔连线、
+// Alt 划断连线、节点插队、缝合删除、分组折叠、Undo/Redo、ZanWorkflowGraph v1 JSON 互导与 WorkflowRunner 真引擎执行。
+public class WorkflowCanvas : CustomWidget {
     public const int MaxHistory = 60;
     public const double LodOverviewZoom = 0.45;
 
     private WorkflowGraph graph;
-    private List<string> selectedNodes;
-    private string selectedEdgeId;
-    private string selectedGroupId;
-    private string hoveredNodeId;
-    private string hoveredEdgeId;
-    private string hoveredPortNode;
-    private string hoveredPortId;
-    private bool hoveredPortIsOut;
-    private bool hoveredMinimap;
-    private bool hoveredGroupResize;
-    private int hoveredHudBtn;
+    private List<string> selectedNodes = new List<string>();
+    private string selectedEdgeId = "";
+    private string selectedGroupId = "";
+    private string hoveredNodeId = "";
+    private string hoveredEdgeId = "";
+    private string hoveredPortNode = "";
+    private string hoveredPortId = "";
+    private bool hoveredPortIsOut = false;
 
-    // 交互式底部缩放条命中缓存
-    private int hudZoomOutX;
-    private int hudZoomPctX;
-    private int hudZoomPctW;
-    private int hudZoomInX;
-    private int hudFitX;
-    private int hudFitW;
-    private int hudY;
-    private int hudH;
-    private int hudBtnW;
+    private List<string> undoStack = new List<string>();
+    private List<string> redoStack = new List<string>();
+    private string lastError = "";
+    private string memoryClipboard = "";
 
-    // 右键上下文菜单元数据（供宿主在 ContextMenu 事件中读取）
-    public int ContextScreenX;
-    public int ContextScreenY;
-    public double ContextWorldX;
-    public double ContextWorldY;
-    public string ContextTargetKind;
-    public string ContextTargetId;
+    // 交互状态：0=无, 1=平移画布, 2=拖节点, 3=拉连线, 4=Alt划断边
+    private int dragMode = 0;
+    private int dragStartX = 0;
+    private int dragStartY = 0;
+    private double panStartX = 0.0;
+    private double panStartY = 0.0;
+    private Dictionary<string, double> nodeDragStartX = new Dictionary<string, double>();
+    private Dictionary<string, double> nodeDragStartY = new Dictionary<string, double>();
+    private bool nodeDragMoved = false;
 
-    private List<string> undoStack;
-    private int undoHead;
-    private List<string> redoStack;
-    private string lastError;
-    private string memoryClipboard;
+    private string wireFromNode = "";
+    private string wireFromPort = "";
+    private string wireDataType = "any";
+    private double wireMouseWorldX = 0.0;
+    private double wireMouseWorldY = 0.0;
 
-    // 交互态：0=无, 1=平移画布, 2=拖节点, 3=拉连线, 4=框选, 5=拖小地图, 6=Alt划断边, 7=拖分组, 8=缩放分组
-    private int dragMode;
-    private bool spaceHeld;
-    private int dragStartX;
-    private int dragStartY;
-    private double panStartX;
-    private double panStartY;
-    private Dict<string, double> nodeDragStartX;
-    private Dict<string, double> nodeDragStartY;
-    private bool nodeDragMoved;
+    private double scissorX0 = 0.0;
+    private double scissorY0 = 0.0;
+    private double scissorX1 = 0.0;
+    private double scissorY1 = 0.0;
 
-    // 智能对齐参考线 & 插队连线高亮
-    private List<WorkflowGuide> activeGuides;
-    private string spliceEdgeId;
+    private bool tweenActive = false;
+    private double tweenElapsedMs = 0.0;
+    private double tweenDurationMs = 180.0;
+    private double tweenStartX = 0.0;
+    private double tweenStartY = 0.0;
+    private double tweenStartZoom = 1.0;
+    private double tweenEndX = 0.0;
+    private double tweenEndY = 0.0;
+    private double tweenEndZoom = 1.0;
 
-    // Alt 划断轨迹（世界坐标）
-    private double scissorX0;
-    private double scissorY0;
-    private double scissorX1;
-    private double scissorY1;
+    private int lastW = 800;
+    private int lastH = 520;
 
-    // 分组拖拽 / 缩放状态
-    private string activeGroupId;
-    private double groupOrigX;
-    private double groupOrigY;
-    private double groupOrigW;
-    private double groupOrigH;
-    private Dict<string, double> groupChildStartX;
-    private Dict<string, double> groupChildStartY;
-    private bool groupMoved;
+    public int PreferredHeight = 520;
+    public bool SnapToGrid = true;
+    public bool SmartSnap = true;
+    public int GridSize = 20;
+    public bool ShowGrid = true;
+    public bool ShowMinimap = true;
+    public bool ShowHud = true;
+    public bool ReadOnly = false;
 
-    // 连线草稿与不兼容即时提示
-    private string wireFromNode;
-    private string wireFromPort;
-    private string wireDataType;
-    private double wireMouseWorldX;
-    private double wireMouseWorldY;
-    private string wireWarnText;
-    private double wireWarnScreenX;
-    private double wireWarnScreenY;
-
-    // 框选矩形（世界坐标）
-    private double marqueeX0;
-    private double marqueeY0;
-    private double marqueeX1;
-    private double marqueeY1;
-
-    // 相机缓动补间（FitToView / 小地图跳转）
-    private bool tweenActive;
-    private double tweenElapsedMs;
-    private double tweenDurationMs;
-    private double tweenStartX;
-    private double tweenStartY;
-    private double tweenStartZoom;
-    private double tweenEndX;
-    private double tweenEndY;
-    private double tweenEndZoom;
-
-    // 边路径缓存（以缩放后世界坐标存储：纯平移期间 0 次重建 Path2D，仅节点变更或缩放变更时失效）
-    private int edgeCacheVersion;
-    private int edgeCacheBuiltVersion;
-    private int edgeCacheBuildCount;
-    private double edgeCacheZoom;
-    private int lastTickMs;
-    private Dict<string, Path2D> cachedEdgePaths;
-    private int animPhase;
-
-    // 公开可配置开关。
-    public bool SnapToGrid;
-    public bool SmartSnap;
-    public int GridSize;
-    public bool ShowGrid;
-    public bool ShowMinimap;
-    public bool ShowHud;
-    public bool ReadOnly;
-
-    [Event]
-    public UiEvent Select;
-    [Event]
-    public UiEvent Change;
-    [Event]
-    public UiEvent Activate;
-    [Event]
-    public UiEvent WireRejected;
-    [Event]
-    public UiEvent ContextMenu;
+    public Action? OnSelectChanged = null;
+    public Action? OnGraphChanged = null;
 
     public WorkflowCanvas() {
-        this.InitControl("workflow");
         this.graph = new WorkflowGraph();
-        this.selectedNodes = new List<string>();
-        this.selectedEdgeId = "";
-        this.selectedGroupId = "";
-        this.hoveredNodeId = "";
-        this.hoveredEdgeId = "";
-        this.hoveredPortNode = "";
-        this.hoveredPortId = "";
-        this.hoveredPortIsOut = false;
-        this.hoveredMinimap = false;
-        this.hoveredGroupResize = false;
-        this.hoveredHudBtn = -1;
-        this.ContextScreenX = 0;
-        this.ContextScreenY = 0;
-        this.ContextWorldX = 0.0;
-        this.ContextWorldY = 0.0;
-        this.ContextTargetKind = "";
-        this.ContextTargetId = "";
-
-        this.undoStack = new List<string>();
-        this.undoHead = 0;
-        this.redoStack = new List<string>();
-        this.lastError = "";
-        this.memoryClipboard = "";
-
-        this.dragMode = 0;
-        this.spaceHeld = false;
-        this.nodeDragStartX = new Dict<string, double>();
-        this.nodeDragStartY = new Dict<string, double>();
-        this.nodeDragMoved = false;
-
-        this.activeGuides = new List<WorkflowGuide>();
-        this.spliceEdgeId = "";
-        this.activeGroupId = "";
-        this.groupChildStartX = new Dict<string, double>();
-        this.groupChildStartY = new Dict<string, double>();
-        this.groupMoved = false;
-
-        this.wireFromNode = "";
-        this.wireFromPort = "";
-        this.wireDataType = "any";
-        this.wireWarnText = "";
-
-        this.tweenActive = false;
-        this.tweenElapsedMs = 0.0;
-        this.tweenDurationMs = 180.0;
-
-        this.edgeCacheVersion = 1;
-        this.edgeCacheBuiltVersion = 0;
-        this.edgeCacheBuildCount = 0;
-        this.edgeCacheZoom = 0.0;
-        this.lastTickMs = 0;
-        this.cachedEdgePaths = new Dict<string, Path2D>();
-        this.animPhase = 0;
-        this.dotGridXs = new int[0];
-        this.paintSelSet = new HashSet<string>();
-        this.paintCollapsedGroups = new List<WorkflowGroup>();
-        this.edgeValid = new bool[0];
-        this.edgeWx0 = new double[0];
-        this.edgeWy0 = new double[0];
-        this.edgeWx1 = new double[0];
-        this.edgeWy1 = new double[0];
-        this.edgePathSlots = new Path2D[0];
-        this.labeledEdgeIndices = new int[0];
-        this.paintStrokeSolid = new StrokeStyle(2.1, LineCap.Round, LineJoin.Round);
-        this.paintStrokeGlow = new StrokeStyle(6.1, LineCap.Round, LineJoin.Round);
-        this.paintStrokeAnim = new StrokeStyle(2.1, LineCap.Round, LineJoin.Round);
-        this.paintDash2 = new double[2];
-
-        this.SnapToGrid = true;
-        this.SmartSnap = true;
-        this.GridSize = 20;
-        this.ShowGrid = true;
-        this.ShowMinimap = true;
-        this.ShowHud = true;
-        this.ReadOnly = false;
-
-        this.Select = new UiEvent();
-        this.Change = new UiEvent();
-        this.Activate = new UiEvent();
-        this.WireRejected = new UiEvent();
-        this.ContextMenu = new UiEvent();
+        this.WantsHover = true;
+        this.WantsWheel = true;
+        this.WantsTick = true;
+        this.Focusable = true;
     }
 
-    public override int PointerCursor() {
-        if (this.IsDisabled()) { return -1; }
-        if (this.dragMode == 1 || this.dragMode == 2 || this.dragMode == 7 || this.spaceHeld) { return 6; }
-        if (this.dragMode == 3 || this.dragMode == 4 || this.dragMode == 6) { return 2; }
-        if (this.dragMode == 8 || this.hoveredGroupResize) { return 7; }
-        if (this.dragMode == 5 || this.hoveredMinimap || this.hoveredHudBtn >= 0
-            || this.hoveredPortNode != "" || this.hoveredEdgeId != "") { return 0; }
-        if (this.hoveredNodeId != "") { return 6; }
-        return -1;
-    }
-
-    public double ScreenToWorldX(int screenX) {
-        if (this.graph == null) { return 0.0; }
-        return this.graph.Viewport.ScreenToWorldX((double)(screenX - this.bx));
-    }
-
-    public double ScreenToWorldY(int screenY) {
-        if (this.graph == null) { return 0.0; }
-        return this.graph.Viewport.ScreenToWorldY((double)(screenY - this.by));
-    }
-
-    public void ZoomByFactor(double factor) {
-        if (this.graph == null || factor <= 0.0) { return; }
-        this.tweenActive = false;
-        double cx = (double)(this.bw > 0 ? this.bw : 640) * 0.5;
-        double cy = (double)(this.bh > 0 ? this.bh : 420) * 0.5;
-        this.graph.Viewport.ZoomAtPoint(cx, cy, this.graph.Viewport.Zoom * factor);
-        this.BumpEdgeCache();
-        this.InvalidateCanvas();
-    }
-
-    public override Control CreateCloneShell() { return new WorkflowCanvas(); }
-    public override string StyleType() { return "workflow"; }
-
-    public override void OnMeasure(App app) {
-        this.prefW = 640;
-        this.prefH = 420;
+    public override int MeasureHeight(int maxWidthPx, int scale) {
+        return this.PreferredHeight * scale / 100;
     }
 
     public WorkflowGraph Graph() { return this.graph; }
     public string LastError() { return this.lastError; }
     public string SelectedEdgeId() { return this.selectedEdgeId; }
     public string SelectedGroupId() { return this.selectedGroupId; }
-    public int EdgeCacheBuildCount() { return this.edgeCacheBuildCount; }
-    public bool IsLodOverview() { return this.graph != null && this.graph.Viewport.Zoom < WorkflowCanvas.LodOverviewZoom; }
-
-    // 折叠分组子图查询：若节点中心落在某个已折叠分组内，返回该分组（隐藏节点并收束外部连线）。
-    public WorkflowGroup? CollapsedGroupOfNode(WorkflowNode node) {
-        if (node == null || this.graph == null || this.graph.Groups.Count == 0) { return null; }
-        double cx = node.X + node.EffectiveWidth() * 0.5;
-        double cy = node.Y + node.EstimateHeight() * 0.5;
-        for (int i = 0; i < this.graph.Groups.Count; i = i + 1) {
-            WorkflowGroup g = this.graph.Groups[i];
-            if (!g.Collapsed) { continue; }
-            if (cx >= g.X && cx <= g.X + g.Width && cy >= g.Y && cy <= g.Y + g.Height) {
-                return g;
-            }
-        }
-        return null;
-    }
-
-    public bool IsNodeHiddenByCollapsedGroup(WorkflowNode node) {
-        return this.CollapsedGroupOfNode(node) != null;
-    }
-
-    public void SelectAll() {
-        if (this.graph == null) { return; }
-        this.selectedNodes.Clear();
-        this.selectedEdgeId = "";
-        this.selectedGroupId = "";
-        for (int i = 0; i < this.graph.Nodes.Count; i = i + 1) {
-            WorkflowNode n = this.graph.Nodes[i];
-            if (!this.IsNodeHiddenByCollapsedGroup(n)) {
-                this.selectedNodes.Add(n.Id);
-            }
-        }
-        this.Select.Raise(this);
-        this.InvalidateCanvas();
-    }
-
-    public void PanBy(double dx, double dy) {
-        if (this.graph == null) { return; }
-        this.graph.Viewport.X = this.graph.Viewport.X + dx;
-        this.graph.Viewport.Y = this.graph.Viewport.Y + dy;
-        this.InvalidateCanvas();
-    }
-
-    // AppLoopParticipant：自动驱动相机缓动补间。
-    public void Tick(App app, int now) {
-        if (!this.tweenActive) { this.lastTickMs = now; return; }
-        int dt = this.lastTickMs > 0 ? (now - this.lastTickMs) : 16;
-        if (dt <= 0 || dt > 100) { dt = 16; }
-        this.lastTickMs = now;
-        this.TickCamera((double)dt);
-    }
-
-    public int NextDeadline() {
-        if (!this.tweenActive) { return 0; }
-        return this.lastTickMs > 0 ? (this.lastTickMs + 16) : 16;
-    }
+    public bool IsLodOverview() { return this.graph.Viewport.Zoom < WorkflowCanvas.LodOverviewZoom; }
 
     public string SelectedNodeId() {
         return this.selectedNodes.Count > 0 ? this.selectedNodes[0] : "";
@@ -333,9 +97,7 @@ public partial class WorkflowCanvas : Control, AppLoopParticipant {
 
     public List<string> SelectedNodeIds() {
         List<string> copy = new List<string>();
-        for (int i = 0; i < this.selectedNodes.Count; i = i + 1) {
-            copy.Add(this.selectedNodes[i]);
-        }
+        for (int i = 0; i < this.selectedNodes.Count; i = i + 1) { copy.Add(this.selectedNodes[i]); }
         return copy;
     }
 
@@ -346,88 +108,67 @@ public partial class WorkflowCanvas : Control, AppLoopParticipant {
         return false;
     }
 
-    public void SetGraph(WorkflowGraph nextGraph) {
+    public double ScreenToWorldX(int localX) {
+        return this.graph.Viewport.ScreenToWorldX((double)localX);
+    }
+
+    public double ScreenToWorldY(int localY) {
+        return this.graph.Viewport.ScreenToWorldY((double)localY);
+    }
+
+    public void SetGraph(WorkflowGraph? nextGraph) {
         this.graph = nextGraph != null ? nextGraph : new WorkflowGraph();
         if (this.graph.Viewport == null) { this.graph.Viewport = new WorkflowViewport(); }
         this.selectedNodes.Clear();
         this.selectedEdgeId = "";
         this.selectedGroupId = "";
         this.undoStack.Clear();
-        this.undoHead = 0;
         this.redoStack.Clear();
         this.lastError = "";
-        this.BumpEdgeCache();
-        this.InvalidateCanvas();
+        this.NotifyChange();
     }
 
-    public void LoadJson(string json) {
-        this.SetGraph(WorkflowGraph.FromJson(json));
-    }
-
-    public string ExportJson() {
-        return this.graph != null ? this.graph.ToJson() : "{}";
-    }
+    public void LoadJson(string json) { this.SetGraph(WorkflowGraph.FromJson(json)); }
+    public string ExportJson() { return this.graph.ToJson(); }
 
     public void PushUndoSnapshot() {
-        if (this.graph == null) { return; }
         string snap = this.graph.ToJson();
-        if (this.undoStack.Count > this.undoHead && this.undoStack[this.undoStack.Count - 1] == snap) {
-            return;
-        }
-        this.PushUndoRaw(snap);
-    }
-
-    internal void PushUndoRaw(string snap) {
+        if (this.undoStack.Count > 0 && this.undoStack[this.undoStack.Count - 1] == snap) { return; }
         this.undoStack.Add(snap);
-        if (this.undoStack.Count - this.undoHead > WorkflowCanvas.MaxHistory) {
-            this.undoStack[this.undoHead] = "";
-            this.undoHead = this.undoHead + 1;
-            if (this.undoHead >= WorkflowCanvas.MaxHistory) {
-                int keep = this.undoStack.Count - this.undoHead;
-                for (int i = 0; i < keep; i = i + 1) {
-                    this.undoStack[i] = this.undoStack[this.undoHead + i];
-                }
-                while (this.undoStack.Count > keep) {
-                    this.undoStack.RemoveAt(this.undoStack.Count - 1);
-                }
-                this.undoHead = 0;
-            }
+        if (this.undoStack.Count > WorkflowCanvas.MaxHistory) {
+            this.undoStack.RemoveAt(0);
         }
         this.redoStack.Clear();
     }
 
-    public bool CanUndo() { return this.undoStack.Count > this.undoHead; }
+    public bool CanUndo() { return this.undoStack.Count > 0; }
     public bool CanRedo() { return this.redoStack.Count > 0; }
 
     public bool Undo() {
-        if (this.undoStack.Count <= this.undoHead || this.graph == null) { return false; }
+        if (this.undoStack.Count == 0) { return false; }
         this.redoStack.Add(this.graph.ToJson());
         int last = this.undoStack.Count - 1;
         string snap = this.undoStack[last];
         this.undoStack.RemoveAt(last);
-        WorkflowViewport curVp = this.graph.Viewport != null ? this.graph.Viewport.Clone() : new WorkflowViewport();
+        WorkflowViewport curVp = this.graph.Viewport.Clone();
         this.graph = WorkflowGraph.FromJson(snap);
         this.graph.Viewport = curVp;
         this.PruneSelection();
-        this.BumpEdgeCache();
-        this.Change.Raise(this);
-        this.InvalidateCanvas();
+        this.NotifyChange();
         return true;
     }
 
     public bool Redo() {
-        if (this.redoStack.Count == 0 || this.graph == null) { return false; }
+        if (this.redoStack.Count == 0) { return false; }
         this.undoStack.Add(this.graph.ToJson());
         int last = this.redoStack.Count - 1;
         string snap = this.redoStack[last];
         this.redoStack.RemoveAt(last);
-        WorkflowViewport curVp = this.graph.Viewport != null ? this.graph.Viewport.Clone() : new WorkflowViewport();
+        WorkflowViewport curVp = this.graph.Viewport.Clone();
         this.graph = WorkflowGraph.FromJson(snap);
         this.graph.Viewport = curVp;
         this.PruneSelection();
-        this.BumpEdgeCache();
-        this.Change.Raise(this);
-        this.InvalidateCanvas();
+        this.NotifyChange();
         return true;
     }
 
@@ -435,50 +176,64 @@ public partial class WorkflowCanvas : Control, AppLoopParticipant {
         this.selectedNodes.Clear();
         this.selectedEdgeId = "";
         this.selectedGroupId = "";
-        if (nodeId != null && nodeId != "" && this.graph != null && this.graph.FindNode(nodeId) != null) {
+        if (nodeId != "" && this.graph.FindNode(nodeId) != null) {
             this.selectedNodes.Add(nodeId);
         }
-        this.Select.Raise(this);
-        this.InvalidateCanvas();
+        this.NotifySelect();
     }
 
     public void SelectEdge(string edgeId) {
         this.selectedNodes.Clear();
         this.selectedGroupId = "";
-        this.selectedEdgeId = (edgeId != null && this.graph != null && this.graph.FindEdge(edgeId) != null)
-            ? edgeId : "";
-        this.Select.Raise(this);
-        this.InvalidateCanvas();
+        this.selectedEdgeId = (edgeId != "" && this.graph.FindEdge(edgeId) != null) ? edgeId : "";
+        this.NotifySelect();
     }
 
-    public void ClearSelection() {
-        bool had = this.selectedNodes.Count > 0 || this.selectedEdgeId != "" || this.selectedGroupId != "";
+    public void SelectAll() {
         this.selectedNodes.Clear();
         this.selectedEdgeId = "";
         this.selectedGroupId = "";
-        if (had) {
-            this.Select.Raise(this);
-            this.InvalidateCanvas();
+        for (int i = 0; i < this.graph.Nodes.Count; i = i + 1) {
+            this.selectedNodes.Add(this.graph.Nodes[i].Id);
         }
+        this.NotifySelect();
+    }
+
+    public void ClearSelection() {
+        this.selectedNodes.Clear();
+        this.selectedEdgeId = "";
+        this.selectedGroupId = "";
+        this.NotifySelect();
+    }
+
+    public void PanBy(double dx, double dy) {
+        this.graph.Viewport.X = this.graph.Viewport.X + dx;
+        this.graph.Viewport.Y = this.graph.Viewport.Y + dy;
+    }
+
+    public void ZoomBy(double factor) {
+        if (factor <= 0.0) { return; }
+        this.tweenActive = false;
+        this.graph.Viewport.ZoomAtPoint((double)this.lastW * 0.5, (double)this.lastH * 0.5, this.graph.Viewport.Zoom * factor);
+    }
+
+    public void ResetZoom() {
+        this.tweenActive = false;
+        this.graph.Viewport.ZoomAtPoint((double)this.lastW * 0.5, (double)this.lastH * 0.5, 1.0);
     }
 
     public void FitToView() {
-        if (this.graph == null) { return; }
-        double w = this.bw > 40 ? (double)this.bw : 960.0;
-        double h = this.bh > 40 ? (double)this.bh : 600.0;
-        this.graph.Viewport = this.graph.ComputeFitViewport(w, h, 56.0);
+        double w = this.lastW > 40 ? (double)this.lastW : 960.0;
+        double h = this.lastH > 40 ? (double)this.lastH : 600.0;
+        this.graph.Viewport = this.graph.ComputeFitViewport(w, h, 48.0);
         this.tweenActive = false;
-        this.BumpEdgeCache();
-        this.InvalidateCanvas();
     }
 
-    // 平滑缓动相机到目标视口（cubic-out 补间），逐帧通过 TickCamera(dtMs) 推进。
     public void AnimateViewportTo(WorkflowViewport target, double durationMs) {
-        if (this.graph == null || target == null) { return; }
-        WorkflowViewport cur = this.graph.Viewport;
-        this.tweenStartX = cur.X;
-        this.tweenStartY = cur.Y;
-        this.tweenStartZoom = cur.Zoom;
+        if (target == null) { return; }
+        this.tweenStartX = this.graph.Viewport.X;
+        this.tweenStartY = this.graph.Viewport.Y;
+        this.tweenStartZoom = this.graph.Viewport.Zoom;
         this.tweenEndX = target.X;
         this.tweenEndY = target.Y;
         this.tweenEndZoom = WorkflowViewport.ClampZoom(target.Zoom);
@@ -488,109 +243,77 @@ public partial class WorkflowCanvas : Control, AppLoopParticipant {
     }
 
     public bool TickCamera(double dtMs) {
-        if (!this.tweenActive || this.graph == null) { return false; }
+        if (!this.tweenActive) { return false; }
         this.tweenElapsedMs = this.tweenElapsedMs + (dtMs > 0.0 ? dtMs : 16.0);
         double t = this.tweenElapsedMs / this.tweenDurationMs;
-        if (t >= 1.0) {
-            t = 1.0;
-            this.tweenActive = false;
-        }
+        if (t >= 1.0) { t = 1.0; this.tweenActive = false; }
         double inv = 1.0 - t;
         double ease = 1.0 - inv * inv * inv;
         this.graph.Viewport.X = this.tweenStartX + (this.tweenEndX - this.tweenStartX) * ease;
         this.graph.Viewport.Y = this.tweenStartY + (this.tweenEndY - this.tweenStartY) * ease;
         this.graph.Viewport.Zoom = this.tweenStartZoom + (this.tweenEndZoom - this.tweenStartZoom) * ease;
-        this.BumpEdgeCache();
-        this.InvalidateCanvas();
         return this.tweenActive;
     }
 
+    public override bool OnTick(long nowMs, int deltaMs) {
+        if (!this.tweenActive) { return false; }
+        this.TickCamera((double)deltaMs);
+        return true;
+    }
+
     public void AutoLayout() {
-        if (this.graph == null || this.ReadOnly) { return; }
+        if (this.ReadOnly) { return; }
         this.PushUndoSnapshot();
         this.graph.AutoLayoutDag(40.0, 40.0, 96.0, 40.0);
         this.FitToView();
-        this.Change.Raise(this);
+        this.NotifyChange();
     }
 
-    public void ZoomBy(double factor) {
-        if (this.graph == null) { return; }
-        double cx = this.bw > 0 ? (double)this.bw * 0.5 : 320.0;
-        double cy = this.bh > 0 ? (double)this.bh * 0.5 : 210.0;
-        this.graph.Viewport.ZoomAtPoint(cx, cy, this.graph.Viewport.Zoom * factor);
-        this.BumpEdgeCache();
-        this.InvalidateCanvas();
-    }
-
-    public void ResetZoom() {
-        if (this.graph == null) { return; }
-        double cx = this.bw > 0 ? (double)this.bw * 0.5 : 320.0;
-        double cy = this.bh > 0 ? (double)this.bh * 0.5 : 210.0;
-        this.graph.Viewport.ZoomAtPoint(cx, cy, 1.0);
-        this.BumpEdgeCache();
-        this.InvalidateCanvas();
-    }
-
-    public bool DeleteSelection() {
-        return this.DeleteSelection(false);
-    }
-
-    // stitch=true 为“缝合删除”（Shift+Delete）：删节点后自动重连兼容上下游。
-    public bool DeleteSelection(bool stitch) {
-        if (this.ReadOnly || this.graph == null) { return false; }
-        if (this.selectedNodes.Count == 0 && this.selectedEdgeId == "" && this.selectedGroupId == "") {
-            return false;
-        }
+    public bool DeleteSelection(bool stitch = false) {
+        if (this.ReadOnly) { return false; }
+        if (this.selectedNodes.Count == 0 && this.selectedEdgeId == "" && this.selectedGroupId == "") { return false; }
         this.PushUndoSnapshot();
-        bool changed = false;
         if (this.selectedGroupId != "") {
             for (int i = 0; i < this.graph.Groups.Count; i = i + 1) {
                 if (this.graph.Groups[i].Id == this.selectedGroupId) {
                     this.graph.Groups.RemoveAt(i);
-                    changed = true;
                     break;
                 }
             }
             this.selectedGroupId = "";
         }
         if (this.selectedEdgeId != "") {
-            if (this.graph.RemoveEdge(this.selectedEdgeId)) { changed = true; }
+            this.graph.RemoveEdge(this.selectedEdgeId);
             this.selectedEdgeId = "";
         }
         if (this.selectedNodes.Count > 0) {
             if (stitch) {
                 this.graph.DeleteNodesWithStitch(this.selectedNodes);
-                changed = true;
             } else {
                 for (int i = 0; i < this.selectedNodes.Count; i = i + 1) {
-                    if (this.graph.RemoveNode(this.selectedNodes[i])) { changed = true; }
+                    this.graph.RemoveNode(this.selectedNodes[i]);
                 }
             }
             this.selectedNodes.Clear();
         }
-        if (changed) {
-            this.BumpEdgeCache();
-            this.Select.Raise(this);
-            this.Change.Raise(this);
-            this.InvalidateCanvas();
-        }
-        return changed;
+        this.NotifySelect();
+        this.NotifyChange();
+        return true;
     }
 
     public WorkflowGroup? GroupSelection() {
-        if (this.ReadOnly || this.graph == null || this.selectedNodes.Count == 0) { return null; }
+        if (this.ReadOnly || this.selectedNodes.Count == 0) { return null; }
         this.PushUndoSnapshot();
         WorkflowGroup? grp = this.graph.GroupSelectedNodes(this.selectedNodes, "");
         if (grp != null) {
             this.selectedGroupId = grp.Id;
-            this.Change.Raise(this);
-            this.InvalidateCanvas();
+            this.NotifyChange();
         }
         return grp;
     }
 
     public WorkflowNode? DuplicateSelected() {
-        if (this.ReadOnly || this.graph == null || this.selectedNodes.Count == 0) { return null; }
+        if (this.ReadOnly || this.selectedNodes.Count == 0) { return null; }
         WorkflowNode? src = this.graph.FindNode(this.selectedNodes[0]);
         if (src == null) { return null; }
         this.PushUndoSnapshot();
@@ -601,63 +324,37 @@ public partial class WorkflowCanvas : Control, AppLoopParticipant {
         copy.Status = "idle";
         copy.Progress = 0;
         this.graph.AddNode(copy);
-        this.selectedNodes.Clear();
-        this.selectedNodes.Add(copy.Id);
-        this.selectedEdgeId = "";
-        this.BumpEdgeCache();
-        this.Select.Raise(this);
-        this.Change.Raise(this);
-        this.InvalidateCanvas();
+        this.SelectNode(copy.Id);
+        this.NotifyChange();
         return copy;
     }
 
-    // 跨端复制选中节点及内部连线为 ZanWorkflowFragment JSON（同步写入系统剪贴板）。
     public string CopySelectionJson() {
-        if (this.graph == null || this.selectedNodes.Count == 0) { return ""; }
+        if (this.selectedNodes.Count == 0) { return ""; }
         string frag = this.graph.ExtractFragmentJson(this.selectedNodes);
-        if (frag != "") {
-            this.memoryClipboard = frag;
-            App app = this.App;
-            if (app != null && app.window != null) {
-                Clipboard.SetText(frag);
-            }
-        }
+        if (frag != "") { this.memoryClipboard = frag; }
         return frag;
     }
 
-    // 粘贴跨端片段 JSON（优先尝试系统剪贴板，支持直接粘贴来自 AdminUI Ctrl+C 的 JSON）。
-    public List<string> PasteJson(string json) {
+    public List<string> PasteJson(string json = "") {
         List<string> empty = new List<string>();
-        if (this.ReadOnly || this.graph == null) { return empty; }
-        string payload = json != null ? json : "";
-        if (payload == "") {
-            App app = this.App;
-            if (app != null && app.window != null) {
-                string sysClip = Clipboard.GetText();
-                if (sysClip != null && sysClip.Trim().StartsWith("{")) {
-                    payload = sysClip;
-                }
-            }
-        }
-        if (payload == "") { payload = this.memoryClipboard; }
-        if (payload == null || payload == "") { return empty; }
+        if (this.ReadOnly) { return empty; }
+        string payload = (json != null && json != "") ? json : this.memoryClipboard;
+        if (payload == "") { return empty; }
         this.PushUndoSnapshot();
         List<string> ids = this.graph.PasteFragmentJson(payload, 40.0, 40.0, this.SnapToGrid ? this.GridSize : 1);
         if (ids.Count > 0) {
             this.selectedNodes.Clear();
             for (int i = 0; i < ids.Count; i = i + 1) { this.selectedNodes.Add(ids[i]); }
             this.selectedEdgeId = "";
-            this.BumpEdgeCache();
-            this.Select.Raise(this);
-            this.Change.Raise(this);
-            this.InvalidateCanvas();
+            this.NotifySelect();
+            this.NotifyChange();
         }
         return ids;
     }
 
-    // 将无头 Zan.Workflow.WorkflowRunner 的运行事件实时投影到画布节点状态/进度/预览上。
     public void ApplyRunEvent(WorkflowRunEvent evt) {
-        if (evt == null || this.graph == null || evt.NodeId == "") { return; }
+        if (evt == null || evt.NodeId == "") { return; }
         WorkflowNode? n = this.graph.FindNode(evt.NodeId);
         if (n == null) { return; }
         n.Status = evt.Status;
@@ -669,25 +366,353 @@ public partial class WorkflowCanvas : Control, AppLoopParticipant {
         } else if (evt.Error != null && evt.Error != "") {
             n.Preview = evt.Error;
         }
-        this.InvalidateCanvas();
     }
 
-    // 直接使用 Zan.Workflow.WorkflowRunner 执行当前工作流（含节点缓存断点续跑）。
-    public List<WorkflowRunEvent> RunWithEngine(WorkflowRunner runner) {
+    public List<WorkflowRunEvent> RunWithEngine(WorkflowRunner? runner) {
         WorkflowRunner active = runner != null ? runner : new WorkflowRunner();
-        if (this.graph == null) { return new List<WorkflowRunEvent>(); }
         for (int i = 0; i < this.graph.Nodes.Count; i = i + 1) {
             this.graph.Nodes[i].Status = "idle";
             this.graph.Nodes[i].Progress = 0;
         }
         WorkflowCanvasSink sink = new WorkflowCanvasSink(this);
-        List<WorkflowRunEvent> events = active.RunJson(this.graph.ToJson(), sink);
-        this.InvalidateCanvas();
-        return events;
+        return active.RunJson(this.graph.ToJson(), sink);
     }
 
-    internal void BumpEdgeCache() {
-        this.edgeCacheVersion = this.edgeCacheVersion + 1;
+    // ---- 鼠标 / 滚轮 / 键盘交互 ----
+    private bool HitTestPort(double wx, double wy, out string nodeId, out string portId, out bool isOutput) {
+        nodeId = ""; portId = ""; isOutput = false;
+        double r2 = 12.0 * 12.0;
+        for (int i = this.graph.Nodes.Count - 1; i >= 0; i = i - 1) {
+            WorkflowNode n = this.graph.Nodes[i];
+            for (int p = 0; p < n.Outputs.Count; p = p + 1) {
+                double dx = wx - n.PortAnchorX(true);
+                double dy = wy - n.PortAnchorY(true, p);
+                if (dx * dx + dy * dy <= r2) {
+                    nodeId = n.Id; portId = n.Outputs[p].Id; isOutput = true; return true;
+                }
+            }
+            for (int p = 0; p < n.Inputs.Count; p = p + 1) {
+                double dx = wx - n.PortAnchorX(false);
+                double dy = wy - n.PortAnchorY(false, p);
+                if (dx * dx + dy * dy <= r2) {
+                    nodeId = n.Id; portId = n.Inputs[p].Id; isOutput = false; return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private WorkflowNode? HitTestNode(double wx, double wy) {
+        for (int i = this.graph.Nodes.Count - 1; i >= 0; i = i - 1) {
+            WorkflowNode n = this.graph.Nodes[i];
+            if (wx >= n.X && wx <= n.X + n.EffectiveWidth() && wy >= n.Y && wy <= n.Y + n.EstimateHeight()) {
+                return n;
+            }
+        }
+        return null;
+    }
+
+    public override void OnMouseDown(int localX, int localY, int widthPx, int heightPx, int button, int modifiers) {
+        this.lastW = widthPx;
+        this.lastH = heightPx;
+        double wx = this.ScreenToWorldX(localX);
+        double wy = this.ScreenToWorldY(localY);
+        bool alt = (modifiers & 4) != 0;
+
+        if (alt && !this.ReadOnly) {
+            this.dragMode = 4;
+            this.scissorX0 = wx; this.scissorY0 = wy;
+            this.scissorX1 = wx; this.scissorY1 = wy;
+            return;
+        }
+
+        string pNode = ""; string pId = ""; bool pOut = false;
+        if (!this.ReadOnly && this.HitTestPort(wx, wy, out pNode, out pId, out pOut) && pOut) {
+            this.dragMode = 3;
+            this.wireFromNode = pNode;
+            this.wireFromPort = pId;
+            WorkflowNode? sn = this.graph.FindNode(pNode);
+            WorkflowPort? sp = sn != null ? sn.FindOutput(pId) : null;
+            this.wireDataType = sp != null ? sp.DataType : "any";
+            this.wireMouseWorldX = wx;
+            this.wireMouseWorldY = wy;
+            return;
+        }
+
+        WorkflowNode? hit = this.HitTestNode(wx, wy);
+        if (hit != null) {
+            bool shift = (modifiers & 1) != 0;
+            if (!this.IsNodeSelected(hit.Id)) {
+                if (!shift) { this.selectedNodes.Clear(); }
+                this.selectedNodes.Add(hit.Id);
+                this.selectedEdgeId = "";
+                this.NotifySelect();
+            }
+            if (!this.ReadOnly) {
+                this.dragMode = 2;
+                this.dragStartX = localX;
+                this.dragStartY = localY;
+                this.nodeDragStartX.Clear();
+                this.nodeDragStartY.Clear();
+                for (int i = 0; i < this.selectedNodes.Count; i = i + 1) {
+                    WorkflowNode? sn = this.graph.FindNode(this.selectedNodes[i]);
+                    if (sn != null) {
+                        this.nodeDragStartX[sn.Id] = sn.X;
+                        this.nodeDragStartY[sn.Id] = sn.Y;
+                    }
+                }
+                this.nodeDragMoved = false;
+            }
+            return;
+        }
+
+        this.ClearSelection();
+        this.dragMode = 1;
+        this.dragStartX = localX;
+        this.dragStartY = localY;
+        this.panStartX = this.graph.Viewport.X;
+        this.panStartY = this.graph.Viewport.Y;
+    }
+
+    public override void OnMouseMove(int localX, int localY, int widthPx, int heightPx, bool dragging, int modifiers) {
+        double wx = this.ScreenToWorldX(localX);
+        double wy = this.ScreenToWorldY(localY);
+        if (this.dragMode == 1 && dragging) {
+            this.graph.Viewport.X = this.panStartX + (double)(localX - this.dragStartX);
+            this.graph.Viewport.Y = this.panStartY + (double)(localY - this.dragStartY);
+            return;
+        }
+        if (this.dragMode == 2 && dragging) {
+            if (!this.nodeDragMoved) {
+                this.PushUndoSnapshot();
+                this.nodeDragMoved = true;
+            }
+            double z = this.graph.Viewport.Zoom > 0.05 ? this.graph.Viewport.Zoom : 1.0;
+            double dx = (double)(localX - this.dragStartX) / z;
+            double dy = (double)(localY - this.dragStartY) / z;
+            for (int i = 0; i < this.selectedNodes.Count; i = i + 1) {
+                string nid = this.selectedNodes[i];
+                WorkflowNode? n = this.graph.FindNode(nid);
+                if (n != null && this.nodeDragStartX.ContainsKey(nid)) {
+                    n.X = this.SnapCoord(this.nodeDragStartX[nid] + dx);
+                    n.Y = this.SnapCoord(this.nodeDragStartY[nid] + dy);
+                }
+            }
+            return;
+        }
+        if (this.dragMode == 3 && dragging) {
+            this.wireMouseWorldX = wx;
+            this.wireMouseWorldY = wy;
+            return;
+        }
+        if (this.dragMode == 4 && dragging) {
+            this.scissorX1 = wx;
+            this.scissorY1 = wy;
+            return;
+        }
+        WorkflowNode? hover = this.HitTestNode(wx, wy);
+        this.hoveredNodeId = hover != null ? hover.Id : "";
+    }
+
+    public override void OnMouseUp(int localX, int localY, int widthPx, int heightPx, int button, int modifiers) {
+        double wx = this.ScreenToWorldX(localX);
+        double wy = this.ScreenToWorldY(localY);
+        if (this.dragMode == 3) {
+            string pNode = ""; string pId = ""; bool pOut = false;
+            if (this.HitTestPort(wx, wy, out pNode, out pId, out pOut) && !pOut) {
+                this.PushUndoSnapshot();
+                string err = "";
+                if (this.graph.AddEdgeSafe(this.wireFromNode, this.wireFromPort, pNode, pId, out err) != null) {
+                    this.lastError = "";
+                    this.NotifyChange();
+                } else {
+                    this.lastError = err;
+                }
+            }
+        } else if (this.dragMode == 4) {
+            List<string> hits = this.graph.FindEdgesCrossedByLine(this.scissorX0, this.scissorY0, this.scissorX1, this.scissorY1);
+            if (hits.Count > 0) {
+                this.PushUndoSnapshot();
+                for (int i = 0; i < hits.Count; i = i + 1) { this.graph.RemoveEdge(hits[i]); }
+                this.NotifyChange();
+            }
+        } else if (this.dragMode == 2 && this.nodeDragMoved) {
+            // 单节点拖拽松手时尝试插队连线
+            if (this.selectedNodes.Count == 1) {
+                WorkflowNode? nd = this.graph.FindNode(this.selectedNodes[0]);
+                if (nd != null) {
+                    string spliceId = this.graph.FindSpliceableEdgeForNode(nd, 48.0);
+                    if (spliceId != "") { this.graph.SpliceNodeIntoEdge(nd.Id, spliceId); }
+                }
+            }
+            this.NotifyChange();
+        }
+        this.dragMode = 0;
+    }
+
+    public override void OnDoubleClick(int localX, int localY, int widthPx, int heightPx, int modifiers) {
+        this.FitToView();
+    }
+
+    public override void OnWheel(int localX, int localY, int widthPx, int heightPx, int deltaX, int deltaY, int modifiers) {
+        if (deltaY == 0) { return; }
+        double factor = deltaY > 0 ? 1.12 : 0.89;
+        this.graph.Viewport.ZoomAtPoint((double)localX, (double)localY, this.graph.Viewport.Zoom * factor);
+    }
+
+    public override void OnKeyDown(int keyCode, int modifiers) {
+        bool ctrlOrCmd = (modifiers & 2) != 0 || (modifiers & 8) != 0;
+        bool shift = (modifiers & 1) != 0;
+        if (keyCode == 8 || keyCode == 46 || keyCode == 51 || keyCode == 117) {
+            this.DeleteSelection(shift);
+        } else if (ctrlOrCmd && (keyCode == 90 || keyCode == 6)) {
+            if (shift) { this.Redo(); } else { this.Undo(); }
+        } else if (ctrlOrCmd && (keyCode == 89 || keyCode == 16)) {
+            this.Redo();
+        } else if (ctrlOrCmd && (keyCode == 65 || keyCode == 0)) {
+            this.SelectAll();
+        } else if (ctrlOrCmd && (keyCode == 71 || keyCode == 5)) {
+            this.GroupSelection();
+        }
+    }
+
+    // ---- 渲染管线（Zan.Gui v2 PaintContext） ----
+    private int CategoryColor(string cat, Theme theme) {
+        if (cat == "trigger") { return theme.Success; }
+        if (cat == "ai") { return theme.Accent; }
+        if (cat == "media") { return theme.Warning; }
+        if (cat == "logic") { return unchecked((int)0xFFA855F7U); }
+        return theme.AccentHover;
+    }
+
+    public override void Paint(PaintContext ctx, Theme theme, int x, int y, int w, int h, int scale) {
+        if (w <= 20 || h <= 20) { return; }
+        this.lastW = w;
+        this.lastH = h;
+
+        ctx.FillRect(x, y, w, h, theme.Bg);
+        ctx.SetClip(x, y, w, h);
+
+        WorkflowViewport vp = this.graph.Viewport;
+        double z = vp.Zoom;
+
+        // 1) 点阵网格
+        if (this.ShowGrid && z >= 0.4) {
+            int step = (int)((double)this.GridSize * z);
+            if (step < 12) { step = 12; }
+            int offX = ((int)vp.X) % step;
+            int offY = ((int)vp.Y) % step;
+            if (offX < 0) { offX = offX + step; }
+            if (offY < 0) { offY = offY + step; }
+            for (int gx = x + offX; gx < x + w; gx = gx + step) {
+                for (int gy = y + offY; gy < y + h; gy = gy + step) {
+                    ctx.FillRect(gx, gy, 2, 2, theme.SurfaceBorder);
+                }
+            }
+        }
+
+        // 2) 分组框
+        for (int i = 0; i < this.graph.Groups.Count; i = i + 1) {
+            WorkflowGroup g = this.graph.Groups[i];
+            int gx = x + (int)vp.WorldToScreenX(g.X);
+            int gy = y + (int)vp.WorldToScreenY(g.Y);
+            int gw = (int)(g.Width * z);
+            int gh = (int)((g.Collapsed ? 38.0 : g.Height) * z);
+            ctx.FillRoundRect(gx, gy, gw, gh, 8, theme.Surface);
+            ctx.BorderRoundRect(gx, gy, gw, gh, 8, g.Id == this.selectedGroupId ? theme.Accent : theme.SurfaceBorder);
+            ctx.DrawText(gx + 10, gy + 6, gw - 20, 22, g.Title, theme.Muted, 12, true, false);
+        }
+
+        // 3) 贝塞尔连线
+        for (int i = 0; i < this.graph.Edges.Count; i = i + 1) {
+            WorkflowEdge e = this.graph.Edges[i];
+            WorkflowNode? src = this.graph.FindNode(e.FromNode);
+            WorkflowNode? dst = this.graph.FindNode(e.ToNode);
+            if (src == null || dst == null) { continue; }
+            double wx0 = src.PortAnchorX(true);
+            double wy0 = src.PortAnchorY(true, src.OutputIndexOf(e.FromPort));
+            double wx3 = dst.PortAnchorX(false);
+            double wy3 = dst.PortAnchorY(false, dst.InputIndexOf(e.ToPort));
+            double ctrl = WorkflowGraph.EdgeCtrlWorld(wx0, wx3);
+            int sx0 = x + (int)vp.WorldToScreenX(wx0);
+            int sy0 = y + (int)vp.WorldToScreenY(wy0);
+            int cx1 = x + (int)vp.WorldToScreenX(wx0 + ctrl);
+            int cx2 = x + (int)vp.WorldToScreenX(wx3 - ctrl);
+            int sx3 = x + (int)vp.WorldToScreenX(wx3);
+            int sy3 = y + (int)vp.WorldToScreenY(wy3);
+            int col = e.Id == this.selectedEdgeId ? theme.Accent : theme.Muted;
+            ctx.DrawBezier(sx0, sy0, cx1, sy0, cx2, sy3, sx3, sy3, 2, col, 18);
+        }
+
+        // 正在拖拽的连线草稿
+        if (this.dragMode == 3) {
+            WorkflowNode? src = this.graph.FindNode(this.wireFromNode);
+            if (src != null) {
+                double wx0 = src.PortAnchorX(true);
+                double wy0 = src.PortAnchorY(true, src.OutputIndexOf(this.wireFromPort));
+                double ctrl = WorkflowGraph.EdgeCtrlWorld(wx0, this.wireMouseWorldX);
+                int sx0 = x + (int)vp.WorldToScreenX(wx0);
+                int sy0 = y + (int)vp.WorldToScreenY(wy0);
+                int sx3 = x + (int)vp.WorldToScreenX(this.wireMouseWorldX);
+                int sy3 = y + (int)vp.WorldToScreenY(this.wireMouseWorldY);
+                ctx.DrawBezier(sx0, sy0, x + (int)vp.WorldToScreenX(wx0 + ctrl), sy0,
+                    x + (int)vp.WorldToScreenX(this.wireMouseWorldX - ctrl), sy3, sx3, sy3, 2, theme.Accent, 16);
+            }
+        }
+
+        // Alt 剪刀划断线
+        if (this.dragMode == 4) {
+            ctx.DrawLine(x + (int)vp.WorldToScreenX(this.scissorX0), y + (int)vp.WorldToScreenY(this.scissorY0),
+                x + (int)vp.WorldToScreenX(this.scissorX1), y + (int)vp.WorldToScreenY(this.scissorY1), 2, theme.Danger);
+        }
+
+        // 4) 节点卡片与端口
+        int fsTitle = (int)(12.0 * z); if (fsTitle < 9) { fsTitle = 9; }
+        int fsSub = (int)(10.0 * z); if (fsSub < 8) { fsSub = 8; }
+        for (int i = 0; i < this.graph.Nodes.Count; i = i + 1) {
+            WorkflowNode n = this.graph.Nodes[i];
+            int nx = x + (int)vp.WorldToScreenX(n.X);
+            int ny = y + (int)vp.WorldToScreenY(n.Y);
+            int nw = (int)(n.EffectiveWidth() * z);
+            int nh = (int)(n.EstimateHeight() * z);
+            if (nx + nw < x || nx > x + w || ny + nh < y || ny > y + h) { continue; }
+
+            bool sel = this.IsNodeSelected(n.Id);
+            int catCol = this.CategoryColor(n.Category, theme);
+            ctx.FillRoundRect(nx, ny, nw, nh, 8, theme.Surface);
+            ctx.FillRect(nx + 1, ny + 1, nw - 2, (int)(4.0 * z) + 2, catCol);
+            ctx.BorderRoundRect(nx, ny, nw, nh, 8, sel ? theme.Accent : theme.SurfaceBorder);
+
+            ctx.DrawText(nx + 10, ny + 8, nw - 20, 18, n.Title, theme.Text, fsTitle, true, false);
+            if (n.Subtitle != "" && z >= 0.55) {
+                ctx.DrawText(nx + 10, ny + 24, nw - 20, 14, n.Subtitle, theme.Muted, fsSub, false, false);
+            }
+            if (!n.Collapsed && z >= 0.45) {
+                for (int p = 0; p < n.Inputs.Count; p = p + 1) {
+                    int px = x + (int)vp.WorldToScreenX(n.PortAnchorX(false));
+                    int py = y + (int)vp.WorldToScreenY(n.PortAnchorY(false, p));
+                    ctx.FillCircle(px, py, 4, theme.Accent);
+                    ctx.DrawText(px + 8, py - 7, nw / 2 - 12, 14, n.Inputs[p].Label, theme.Muted, fsSub, false, false);
+                }
+                for (int p = 0; p < n.Outputs.Count; p = p + 1) {
+                    int px = x + (int)vp.WorldToScreenX(n.PortAnchorX(true));
+                    int py = y + (int)vp.WorldToScreenY(n.PortAnchorY(true, p));
+                    ctx.FillCircle(px, py, 4, catCol);
+                    ctx.DrawText(px - nw / 2 + 4, py - 7, nw / 2 - 12, 14, n.Outputs[p].Label, theme.Muted, fsSub, false, false);
+                }
+            }
+        }
+
+        // 5) 缩放 HUD 徽章
+        if (this.ShowHud) {
+            int pct = (int)(z * 100.0 + 0.5);
+            string hud = pct.ToString() + "% · " + this.graph.Nodes.Count.ToString() + "N / " + this.graph.Edges.Count.ToString() + "E";
+            ctx.FillRoundRect(x + w - 150, y + h - 32, 140, 24, 6, theme.Surface);
+            ctx.BorderRoundRect(x + w - 150, y + h - 32, 140, 24, 6, theme.SurfaceBorder);
+            ctx.DrawText(x + w - 144, y + h - 28, 128, 16, hud, theme.Muted, 11, false, true);
+        }
+
+        ctx.ResetClip();
     }
 
     private double SnapCoord(double v) {
@@ -695,28 +720,19 @@ public partial class WorkflowCanvas : Control, AppLoopParticipant {
     }
 
     private void PruneSelection() {
-        if (this.graph == null) {
-            this.selectedNodes.Clear();
-            this.selectedEdgeId = "";
-            this.selectedGroupId = "";
-            return;
-        }
         for (int i = this.selectedNodes.Count - 1; i >= 0; i = i - 1) {
-            if (this.graph.FindNode(this.selectedNodes[i]) == null) {
-                this.selectedNodes.RemoveAt(i);
-            }
+            if (this.graph.FindNode(this.selectedNodes[i]) == null) { this.selectedNodes.RemoveAt(i); }
         }
-        if (this.selectedEdgeId != "" && this.graph.FindEdge(this.selectedEdgeId) == null) {
-            this.selectedEdgeId = "";
-        }
+        if (this.selectedEdgeId != "" && this.graph.FindEdge(this.selectedEdgeId) == null) { this.selectedEdgeId = ""; }
     }
 
-    internal void InvalidateCanvas() {
-        App app = this.App;
-        if (app == null) { return; }
-        if (this.bw > 0 && this.bh > 0) {
-            app.Damage.NoteDamage(this.bx, this.by, this.bw, this.bh);
-        }
-        if (app.window != null) { app.window.Wake(); }
+    private void NotifySelect() {
+        Action? cb = this.OnSelectChanged;
+        if (cb != null) { cb(); }
+    }
+
+    private void NotifyChange() {
+        Action? cb = this.OnGraphChanged;
+        if (cb != null) { cb(); }
     }
 }

@@ -1,7 +1,7 @@
 name = "Zan.Gui.Workflow"
 namespace_root = "Zan.Gui.Workflow"
-version = "1.0.0"
-description = "Zero-dependency infinite workflow canvas, WorkflowStudio shell, and ZanWorkflowGraph v1 IR engine for Zan GUI (AI pipelines, video editing, agent orchestration, approval/ETL/IoT flows)"
+version = "2.0.0"
+description = "Infinite workflow canvas, WorkflowStudio, and ZanWorkflowGraph v1 IR engine on Zan.Gui v2 CustomWidget"
 author = "Zan Team"
 license = "LicenseRef-Zan-MIT-Custom"
 catalog = "Zan.Gui.Workflow"
@@ -9,6 +9,6 @@ capabilities = ["Clipboard", "File", "Native"]
 
 [dependencies]
 Zan.Globalization = { version = "^1.0.0", source = "github:joyspinch/zan-globalization#main" }
-Zan.Gui = { version = "^1.0.0", source = "github:joyspinch/zan-gui#main" }
+Zan.Gui = { version = "^2.0.0", source = "github:joyspinch/zan-gui#main" }
 Zan.Json = { version = "^1.0.0", source = "github:joyspinch/zan-json#main" }
 Zan.Workflow = { version = "^1.0.0", source = "github:joyspinch/zan-workflow#main" }

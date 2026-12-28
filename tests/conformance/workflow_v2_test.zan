@@ -1,0 +1,52 @@
+using System;
+using System.Collections.Generic;
+using Zan.Gui;
+using Zan.Gui.Core;
+using Zan.Gui.Workflow;
+
+namespace WorkflowV2Test;
+
+public static class Program {
+    public static int Main() {
+        WorkflowStudio studio = new WorkflowStudio();
+        WorkflowCanvas canvas = studio.Canvas();
+        if (canvas.Graph().Nodes.Count != 5) { Console.WriteLine("FAIL ai-video preset"); return 1; }
+
+        // 预设切换
+        studio.DispatchCommand("preset:ai-agent");
+        if (canvas.Graph().Nodes.Count != 4) { Console.WriteLine("FAIL ai-agent preset"); return 1; }
+        studio.DispatchCommand("preset:iot-rule");
+        if (canvas.Graph().Nodes.Count != 3) { Console.WriteLine("FAIL iot-rule preset"); return 1; }
+
+        // 节点添加 + Undo/Redo + JSON 往返
+        WorkflowNode? added = studio.SpawnTemplateNode("ai");
+        if (added == null || canvas.Graph().Nodes.Count != 4) { Console.WriteLine("FAIL spawn"); return 1; }
+        if (!canvas.Undo() || canvas.Graph().Nodes.Count != 3) { Console.WriteLine("FAIL undo"); return 1; }
+        if (!canvas.Redo() || canvas.Graph().Nodes.Count != 4) { Console.WriteLine("FAIL redo"); return 1; }
+
+        string json = canvas.ExportJson();
+        if (!json.Contains("i_mqtt")) { Console.WriteLine("FAIL export json"); return 1; }
+
+        // 真实 WorkflowRunner 执行 + 二次运行缓存命中
+        studio.RunWorkflow();
+        int firstRun = studio.LastExecutedCount();
+        studio.RunWorkflow();
+        int secondHits = studio.LastCacheHits();
+        if (firstRun < 3 || secondHits < 3) {
+            Console.WriteLine("FAIL runner first=" + firstRun.ToString() + " hits=" + secondHits.ToString());
+            return 1;
+        }
+
+        // 无头渲染验证
+        List<DrawCmd> cmds = new List<DrawCmd>();
+        PaintContext ctx = new PaintContext(cmds);
+        Theme theme = new Theme();
+        studio.Paint(ctx, theme, 0, 0, 1024, 640, 100);
+        if (ctx.CommandCount <= 20) { Console.WriteLine("FAIL paint cmds=" + ctx.CommandCount.ToString()); return 1; }
+
+        Console.WriteLine("PASS workflow_v2 (nodes=" + canvas.Graph().Nodes.Count.ToString()
+            + ", run=" + firstRun.ToString() + ", cacheHits=" + secondHits.ToString()
+            + ", drawCmds=" + ctx.CommandCount.ToString() + ")");
+        return 0;
+    }
+}
