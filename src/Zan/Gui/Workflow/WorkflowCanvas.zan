@@ -1,14 +1,17 @@
 using System;
 using System.Collections.Generic;
 using Zan.Gui;
+using Zan.Gui.Native;
 using Zan.Workflow;
 
 namespace Zan.Gui.Workflow;
 
 // 无限画布工作流编辑器控件（Zan.Gui CustomWidget 实现）：
-// 支持指针锚点缩放、平移画布、节点拖拽与 20px 网格吸附、端口拖拽贝塞尔连线、
-// Alt 划断连线、节点插队、缝合删除、分组折叠、Undo/Redo、ZanWorkflowGraph v1 JSON 互导与 WorkflowRunner 真引擎执行。
-public class WorkflowCanvas : CustomWidget {
+// 支持指针锚点缩放、平移画布、框选、智能对齐吸附与参考线、节点拖拽与 20px 网格吸附、
+// 端口拖拽贝塞尔连线与不兼容提示、贝塞尔边精确命中选中、Alt 划断连线、节点插队高亮、
+// 缝合删除、分组拖拽/缩放/折叠、交互式小地图、交互式底部缩放 HUD、右键上下文菜单元数据、
+// 系统剪贴板跨端互贴、Undo/Redo、ZanWorkflowGraph v1 JSON 互导与 WorkflowRunner 真引擎执行。
+public partial class WorkflowCanvas : CustomWidget {
     public const int MaxHistory = 60;
     public const double LodOverviewZoom = 0.45;
 
@@ -21,13 +24,22 @@ public class WorkflowCanvas : CustomWidget {
     private string hoveredPortNode = "";
     private string hoveredPortId = "";
     private bool hoveredPortIsOut = false;
+    private int hoveredHudBtn = -1;
+
+    // 右键上下文菜单元数据（供宿主在 OnContextMenu 中读取）
+    public int ContextScreenX = 0;
+    public int ContextScreenY = 0;
+    public double ContextWorldX = 0.0;
+    public double ContextWorldY = 0.0;
+    public string ContextTargetKind = "canvas"; // "canvas" | "node" | "edge" | "group"
+    public string ContextTargetId = "";
 
     private List<string> undoStack = new List<string>();
     private List<string> redoStack = new List<string>();
     private string lastError = "";
     private string memoryClipboard = "";
 
-    // 交互状态：0=无, 1=平移画布, 2=拖节点, 3=拉连线, 4=Alt划断边
+    // 交互状态：0=无, 1=平移画布, 2=拖节点, 3=拉连线, 4=Alt划断边, 5=框选, 6=拖分组, 7=缩放分组, 8=拖小地图
     private int dragMode = 0;
     private int dragStartX = 0;
     private int dragStartY = 0;
@@ -37,12 +49,37 @@ public class WorkflowCanvas : CustomWidget {
     private Dictionary<string, double> nodeDragStartY = new Dictionary<string, double>();
     private bool nodeDragMoved = false;
 
+    // 智能对齐参考线 & 插队连线高亮
+    private List<WorkflowGuide> activeGuides = new List<WorkflowGuide>();
+    private string spliceEdgeId = "";
+
+    // 分组拖拽 / 缩放状态
+    private string activeGroupId = "";
+    private double groupOrigX = 0.0;
+    private double groupOrigY = 0.0;
+    private double groupOrigW = 0.0;
+    private double groupOrigH = 0.0;
+    private Dictionary<string, double> groupChildStartX = new Dictionary<string, double>();
+    private Dictionary<string, double> groupChildStartY = new Dictionary<string, double>();
+    private bool groupMoved = false;
+
+    // 连线草稿与不兼容即时提示
     private string wireFromNode = "";
     private string wireFromPort = "";
     private string wireDataType = "any";
     private double wireMouseWorldX = 0.0;
     private double wireMouseWorldY = 0.0;
+    private string wireWarnText = "";
+    private int wireWarnScreenX = 0;
+    private int wireWarnScreenY = 0;
 
+    // 框选矩形（世界坐标）
+    private double marqueeX0 = 0.0;
+    private double marqueeY0 = 0.0;
+    private double marqueeX1 = 0.0;
+    private double marqueeY1 = 0.0;
+
+    // Alt 划断轨迹（世界坐标）
     private double scissorX0 = 0.0;
     private double scissorY0 = 0.0;
     private double scissorX1 = 0.0;
@@ -72,6 +109,9 @@ public class WorkflowCanvas : CustomWidget {
 
     public Action? OnSelectChanged = null;
     public Action? OnGraphChanged = null;
+    public Action<string>? OnNodeActivate = null;
+    public Action<string>? OnWireRejected = null;
+    public Action? OnContextMenu = null;
 
     public WorkflowCanvas() {
         this.graph = new WorkflowGraph();
@@ -125,6 +165,9 @@ public class WorkflowCanvas : CustomWidget {
         this.undoStack.Clear();
         this.redoStack.Clear();
         this.lastError = "";
+        this.wireWarnText = "";
+        this.activeGuides.Clear();
+        this.spliceEdgeId = "";
         this.NotifyChange();
     }
 
@@ -186,6 +229,13 @@ public class WorkflowCanvas : CustomWidget {
         this.selectedNodes.Clear();
         this.selectedGroupId = "";
         this.selectedEdgeId = (edgeId != "" && this.graph.FindEdge(edgeId) != null) ? edgeId : "";
+        this.NotifySelect();
+    }
+
+    public void SelectGroup(string groupId) {
+        this.selectedNodes.Clear();
+        this.selectedEdgeId = "";
+        this.selectedGroupId = groupId != null ? groupId : "";
         this.NotifySelect();
     }
 
@@ -332,14 +382,25 @@ public class WorkflowCanvas : CustomWidget {
     public string CopySelectionJson() {
         if (this.selectedNodes.Count == 0) { return ""; }
         string frag = this.graph.ExtractFragmentJson(this.selectedNodes);
-        if (frag != "") { this.memoryClipboard = frag; }
+        if (frag != "") {
+            this.memoryClipboard = frag;
+            try { PlatformHost.SetClipboardText(frag); }
+            catch (Exception) { }
+        }
         return frag;
     }
 
     public List<string> PasteJson(string json = "") {
         List<string> empty = new List<string>();
         if (this.ReadOnly) { return empty; }
-        string payload = (json != null && json != "") ? json : this.memoryClipboard;
+        string payload = json != null ? json : "";
+        if (payload == "") {
+            try {
+                string sys = PlatformHost.GetClipboardText();
+                if (sys != null && sys.Contains("\"nodes\"")) { payload = sys; }
+            } catch (Exception) { }
+        }
+        if (payload == "") { payload = this.memoryClipboard; }
         if (payload == "") { return empty; }
         this.PushUndoSnapshot();
         List<string> ids = this.graph.PasteFragmentJson(payload, 40.0, 40.0, this.SnapToGrid ? this.GridSize : 1);
@@ -376,343 +437,6 @@ public class WorkflowCanvas : CustomWidget {
         }
         WorkflowCanvasSink sink = new WorkflowCanvasSink(this);
         return active.RunJson(this.graph.ToJson(), sink);
-    }
-
-    // ---- 鼠标 / 滚轮 / 键盘交互 ----
-    private bool HitTestPort(double wx, double wy, out string nodeId, out string portId, out bool isOutput) {
-        nodeId = ""; portId = ""; isOutput = false;
-        double r2 = 12.0 * 12.0;
-        for (int i = this.graph.Nodes.Count - 1; i >= 0; i = i - 1) {
-            WorkflowNode n = this.graph.Nodes[i];
-            for (int p = 0; p < n.Outputs.Count; p = p + 1) {
-                double dx = wx - n.PortAnchorX(true);
-                double dy = wy - n.PortAnchorY(true, p);
-                if (dx * dx + dy * dy <= r2) {
-                    nodeId = n.Id; portId = n.Outputs[p].Id; isOutput = true; return true;
-                }
-            }
-            for (int p = 0; p < n.Inputs.Count; p = p + 1) {
-                double dx = wx - n.PortAnchorX(false);
-                double dy = wy - n.PortAnchorY(false, p);
-                if (dx * dx + dy * dy <= r2) {
-                    nodeId = n.Id; portId = n.Inputs[p].Id; isOutput = false; return true;
-                }
-            }
-        }
-        return false;
-    }
-
-    private WorkflowNode? HitTestNode(double wx, double wy) {
-        for (int i = this.graph.Nodes.Count - 1; i >= 0; i = i - 1) {
-            WorkflowNode n = this.graph.Nodes[i];
-            if (wx >= n.X && wx <= n.X + n.EffectiveWidth() && wy >= n.Y && wy <= n.Y + n.EstimateHeight()) {
-                return n;
-            }
-        }
-        return null;
-    }
-
-    public override void OnMouseDown(int localX, int localY, int widthPx, int heightPx, int button, int modifiers) {
-        this.lastW = widthPx;
-        this.lastH = heightPx;
-        double wx = this.ScreenToWorldX(localX);
-        double wy = this.ScreenToWorldY(localY);
-        bool alt = (modifiers & 4) != 0;
-
-        if (alt && !this.ReadOnly) {
-            this.dragMode = 4;
-            this.scissorX0 = wx; this.scissorY0 = wy;
-            this.scissorX1 = wx; this.scissorY1 = wy;
-            return;
-        }
-
-        string pNode = ""; string pId = ""; bool pOut = false;
-        if (!this.ReadOnly && this.HitTestPort(wx, wy, out pNode, out pId, out pOut) && pOut) {
-            this.dragMode = 3;
-            this.wireFromNode = pNode;
-            this.wireFromPort = pId;
-            WorkflowNode? sn = this.graph.FindNode(pNode);
-            WorkflowPort? sp = sn != null ? sn.FindOutput(pId) : null;
-            this.wireDataType = sp != null ? sp.DataType : "any";
-            this.wireMouseWorldX = wx;
-            this.wireMouseWorldY = wy;
-            return;
-        }
-
-        WorkflowNode? hit = this.HitTestNode(wx, wy);
-        if (hit != null) {
-            bool shift = (modifiers & 1) != 0;
-            if (!this.IsNodeSelected(hit.Id)) {
-                if (!shift) { this.selectedNodes.Clear(); }
-                this.selectedNodes.Add(hit.Id);
-                this.selectedEdgeId = "";
-                this.NotifySelect();
-            }
-            if (!this.ReadOnly) {
-                this.dragMode = 2;
-                this.dragStartX = localX;
-                this.dragStartY = localY;
-                this.nodeDragStartX.Clear();
-                this.nodeDragStartY.Clear();
-                for (int i = 0; i < this.selectedNodes.Count; i = i + 1) {
-                    WorkflowNode? sn = this.graph.FindNode(this.selectedNodes[i]);
-                    if (sn != null) {
-                        this.nodeDragStartX[sn.Id] = sn.X;
-                        this.nodeDragStartY[sn.Id] = sn.Y;
-                    }
-                }
-                this.nodeDragMoved = false;
-            }
-            return;
-        }
-
-        this.ClearSelection();
-        this.dragMode = 1;
-        this.dragStartX = localX;
-        this.dragStartY = localY;
-        this.panStartX = this.graph.Viewport.X;
-        this.panStartY = this.graph.Viewport.Y;
-    }
-
-    public override void OnMouseMove(int localX, int localY, int widthPx, int heightPx, bool dragging, int modifiers) {
-        double wx = this.ScreenToWorldX(localX);
-        double wy = this.ScreenToWorldY(localY);
-        if (this.dragMode == 1 && dragging) {
-            this.graph.Viewport.X = this.panStartX + (double)(localX - this.dragStartX);
-            this.graph.Viewport.Y = this.panStartY + (double)(localY - this.dragStartY);
-            return;
-        }
-        if (this.dragMode == 2 && dragging) {
-            if (!this.nodeDragMoved) {
-                this.PushUndoSnapshot();
-                this.nodeDragMoved = true;
-            }
-            double z = this.graph.Viewport.Zoom > 0.05 ? this.graph.Viewport.Zoom : 1.0;
-            double dx = (double)(localX - this.dragStartX) / z;
-            double dy = (double)(localY - this.dragStartY) / z;
-            for (int i = 0; i < this.selectedNodes.Count; i = i + 1) {
-                string nid = this.selectedNodes[i];
-                WorkflowNode? n = this.graph.FindNode(nid);
-                if (n != null && this.nodeDragStartX.ContainsKey(nid)) {
-                    n.X = this.SnapCoord(this.nodeDragStartX[nid] + dx);
-                    n.Y = this.SnapCoord(this.nodeDragStartY[nid] + dy);
-                }
-            }
-            return;
-        }
-        if (this.dragMode == 3 && dragging) {
-            this.wireMouseWorldX = wx;
-            this.wireMouseWorldY = wy;
-            return;
-        }
-        if (this.dragMode == 4 && dragging) {
-            this.scissorX1 = wx;
-            this.scissorY1 = wy;
-            return;
-        }
-        WorkflowNode? hover = this.HitTestNode(wx, wy);
-        this.hoveredNodeId = hover != null ? hover.Id : "";
-    }
-
-    public override void OnMouseUp(int localX, int localY, int widthPx, int heightPx, int button, int modifiers) {
-        double wx = this.ScreenToWorldX(localX);
-        double wy = this.ScreenToWorldY(localY);
-        if (this.dragMode == 3) {
-            string pNode = ""; string pId = ""; bool pOut = false;
-            if (this.HitTestPort(wx, wy, out pNode, out pId, out pOut) && !pOut) {
-                this.PushUndoSnapshot();
-                string err = "";
-                if (this.graph.AddEdgeSafe(this.wireFromNode, this.wireFromPort, pNode, pId, out err) != null) {
-                    this.lastError = "";
-                    this.NotifyChange();
-                } else {
-                    this.lastError = err;
-                }
-            }
-        } else if (this.dragMode == 4) {
-            List<string> hits = this.graph.FindEdgesCrossedByLine(this.scissorX0, this.scissorY0, this.scissorX1, this.scissorY1);
-            if (hits.Count > 0) {
-                this.PushUndoSnapshot();
-                for (int i = 0; i < hits.Count; i = i + 1) { this.graph.RemoveEdge(hits[i]); }
-                this.NotifyChange();
-            }
-        } else if (this.dragMode == 2 && this.nodeDragMoved) {
-            // 单节点拖拽松手时尝试插队连线
-            if (this.selectedNodes.Count == 1) {
-                WorkflowNode? nd = this.graph.FindNode(this.selectedNodes[0]);
-                if (nd != null) {
-                    string spliceId = this.graph.FindSpliceableEdgeForNode(nd, 48.0);
-                    if (spliceId != "") { this.graph.SpliceNodeIntoEdge(nd.Id, spliceId); }
-                }
-            }
-            this.NotifyChange();
-        }
-        this.dragMode = 0;
-    }
-
-    public override void OnDoubleClick(int localX, int localY, int widthPx, int heightPx, int modifiers) {
-        this.FitToView();
-    }
-
-    public override void OnWheel(int localX, int localY, int widthPx, int heightPx, int deltaX, int deltaY, int modifiers) {
-        if (deltaY == 0) { return; }
-        double factor = deltaY > 0 ? 1.12 : 0.89;
-        this.graph.Viewport.ZoomAtPoint((double)localX, (double)localY, this.graph.Viewport.Zoom * factor);
-    }
-
-    public override void OnKeyDown(int keyCode, int modifiers) {
-        bool ctrlOrCmd = (modifiers & 2) != 0 || (modifiers & 8) != 0;
-        bool shift = (modifiers & 1) != 0;
-        if (keyCode == 8 || keyCode == 46 || keyCode == 51 || keyCode == 117) {
-            this.DeleteSelection(shift);
-        } else if (ctrlOrCmd && (keyCode == 90 || keyCode == 6)) {
-            if (shift) { this.Redo(); } else { this.Undo(); }
-        } else if (ctrlOrCmd && (keyCode == 89 || keyCode == 16)) {
-            this.Redo();
-        } else if (ctrlOrCmd && (keyCode == 65 || keyCode == 0)) {
-            this.SelectAll();
-        } else if (ctrlOrCmd && (keyCode == 71 || keyCode == 5)) {
-            this.GroupSelection();
-        }
-    }
-
-    // ---- 渲染管线（Zan.Gui PaintContext） ----
-    private int CategoryColor(string cat, Theme theme) {
-        if (cat == "trigger") { return theme.Success; }
-        if (cat == "ai") { return theme.Accent; }
-        if (cat == "media") { return theme.Warning; }
-        if (cat == "logic") { return unchecked((int)0xFFA855F7U); }
-        return theme.AccentHover;
-    }
-
-    public override void Paint(PaintContext ctx, Theme theme, int x, int y, int w, int h, int scale) {
-        if (w <= 20 || h <= 20) { return; }
-        this.lastW = w;
-        this.lastH = h;
-
-        ctx.FillRect(x, y, w, h, theme.Bg);
-        ctx.SetClip(x, y, w, h);
-
-        WorkflowViewport vp = this.graph.Viewport;
-        double z = vp.Zoom;
-
-        // 1) 点阵网格
-        if (this.ShowGrid && z >= 0.4) {
-            int step = (int)((double)this.GridSize * z);
-            if (step < 12) { step = 12; }
-            int offX = ((int)vp.X) % step;
-            int offY = ((int)vp.Y) % step;
-            if (offX < 0) { offX = offX + step; }
-            if (offY < 0) { offY = offY + step; }
-            for (int gx = x + offX; gx < x + w; gx = gx + step) {
-                for (int gy = y + offY; gy < y + h; gy = gy + step) {
-                    ctx.FillRect(gx, gy, 2, 2, theme.SurfaceBorder);
-                }
-            }
-        }
-
-        // 2) 分组框
-        for (int i = 0; i < this.graph.Groups.Count; i = i + 1) {
-            WorkflowGroup g = this.graph.Groups[i];
-            int gx = x + (int)vp.WorldToScreenX(g.X);
-            int gy = y + (int)vp.WorldToScreenY(g.Y);
-            int gw = (int)(g.Width * z);
-            int gh = (int)((g.Collapsed ? 38.0 : g.Height) * z);
-            ctx.FillRoundRect(gx, gy, gw, gh, 8, theme.Surface);
-            ctx.BorderRoundRect(gx, gy, gw, gh, 8, g.Id == this.selectedGroupId ? theme.Accent : theme.SurfaceBorder);
-            ctx.DrawText(gx + 10, gy + 6, gw - 20, 22, g.Title, theme.Muted, 12, true, false);
-        }
-
-        // 3) 贝塞尔连线
-        for (int i = 0; i < this.graph.Edges.Count; i = i + 1) {
-            WorkflowEdge e = this.graph.Edges[i];
-            WorkflowNode? src = this.graph.FindNode(e.FromNode);
-            WorkflowNode? dst = this.graph.FindNode(e.ToNode);
-            if (src == null || dst == null) { continue; }
-            double wx0 = src.PortAnchorX(true);
-            double wy0 = src.PortAnchorY(true, src.OutputIndexOf(e.FromPort));
-            double wx3 = dst.PortAnchorX(false);
-            double wy3 = dst.PortAnchorY(false, dst.InputIndexOf(e.ToPort));
-            double ctrl = WorkflowGraph.EdgeCtrlWorld(wx0, wx3);
-            int sx0 = x + (int)vp.WorldToScreenX(wx0);
-            int sy0 = y + (int)vp.WorldToScreenY(wy0);
-            int cx1 = x + (int)vp.WorldToScreenX(wx0 + ctrl);
-            int cx2 = x + (int)vp.WorldToScreenX(wx3 - ctrl);
-            int sx3 = x + (int)vp.WorldToScreenX(wx3);
-            int sy3 = y + (int)vp.WorldToScreenY(wy3);
-            int col = e.Id == this.selectedEdgeId ? theme.Accent : theme.Muted;
-            ctx.DrawBezier(sx0, sy0, cx1, sy0, cx2, sy3, sx3, sy3, 2, col, 18);
-        }
-
-        // 正在拖拽的连线草稿
-        if (this.dragMode == 3) {
-            WorkflowNode? src = this.graph.FindNode(this.wireFromNode);
-            if (src != null) {
-                double wx0 = src.PortAnchorX(true);
-                double wy0 = src.PortAnchorY(true, src.OutputIndexOf(this.wireFromPort));
-                double ctrl = WorkflowGraph.EdgeCtrlWorld(wx0, this.wireMouseWorldX);
-                int sx0 = x + (int)vp.WorldToScreenX(wx0);
-                int sy0 = y + (int)vp.WorldToScreenY(wy0);
-                int sx3 = x + (int)vp.WorldToScreenX(this.wireMouseWorldX);
-                int sy3 = y + (int)vp.WorldToScreenY(this.wireMouseWorldY);
-                ctx.DrawBezier(sx0, sy0, x + (int)vp.WorldToScreenX(wx0 + ctrl), sy0,
-                    x + (int)vp.WorldToScreenX(this.wireMouseWorldX - ctrl), sy3, sx3, sy3, 2, theme.Accent, 16);
-            }
-        }
-
-        // Alt 剪刀划断线
-        if (this.dragMode == 4) {
-            ctx.DrawLine(x + (int)vp.WorldToScreenX(this.scissorX0), y + (int)vp.WorldToScreenY(this.scissorY0),
-                x + (int)vp.WorldToScreenX(this.scissorX1), y + (int)vp.WorldToScreenY(this.scissorY1), 2, theme.Danger);
-        }
-
-        // 4) 节点卡片与端口
-        int fsTitle = (int)(12.0 * z); if (fsTitle < 9) { fsTitle = 9; }
-        int fsSub = (int)(10.0 * z); if (fsSub < 8) { fsSub = 8; }
-        for (int i = 0; i < this.graph.Nodes.Count; i = i + 1) {
-            WorkflowNode n = this.graph.Nodes[i];
-            int nx = x + (int)vp.WorldToScreenX(n.X);
-            int ny = y + (int)vp.WorldToScreenY(n.Y);
-            int nw = (int)(n.EffectiveWidth() * z);
-            int nh = (int)(n.EstimateHeight() * z);
-            if (nx + nw < x || nx > x + w || ny + nh < y || ny > y + h) { continue; }
-
-            bool sel = this.IsNodeSelected(n.Id);
-            int catCol = this.CategoryColor(n.Category, theme);
-            ctx.FillRoundRect(nx, ny, nw, nh, 8, theme.Surface);
-            ctx.FillRect(nx + 1, ny + 1, nw - 2, (int)(4.0 * z) + 2, catCol);
-            ctx.BorderRoundRect(nx, ny, nw, nh, 8, sel ? theme.Accent : theme.SurfaceBorder);
-
-            ctx.DrawText(nx + 10, ny + 8, nw - 20, 18, n.Title, theme.Text, fsTitle, true, false);
-            if (n.Subtitle != "" && z >= 0.55) {
-                ctx.DrawText(nx + 10, ny + 24, nw - 20, 14, n.Subtitle, theme.Muted, fsSub, false, false);
-            }
-            if (!n.Collapsed && z >= 0.45) {
-                for (int p = 0; p < n.Inputs.Count; p = p + 1) {
-                    int px = x + (int)vp.WorldToScreenX(n.PortAnchorX(false));
-                    int py = y + (int)vp.WorldToScreenY(n.PortAnchorY(false, p));
-                    ctx.FillCircle(px, py, 4, theme.Accent);
-                    ctx.DrawText(px + 8, py - 7, nw / 2 - 12, 14, n.Inputs[p].Label, theme.Muted, fsSub, false, false);
-                }
-                for (int p = 0; p < n.Outputs.Count; p = p + 1) {
-                    int px = x + (int)vp.WorldToScreenX(n.PortAnchorX(true));
-                    int py = y + (int)vp.WorldToScreenY(n.PortAnchorY(true, p));
-                    ctx.FillCircle(px, py, 4, catCol);
-                    ctx.DrawText(px - nw / 2 + 4, py - 7, nw / 2 - 12, 14, n.Outputs[p].Label, theme.Muted, fsSub, false, false);
-                }
-            }
-        }
-
-        // 5) 缩放 HUD 徽章
-        if (this.ShowHud) {
-            int pct = (int)(z * 100.0 + 0.5);
-            string hud = pct.ToString() + "% · " + this.graph.Nodes.Count.ToString() + "N / " + this.graph.Edges.Count.ToString() + "E";
-            ctx.FillRoundRect(x + w - 150, y + h - 32, 140, 24, 6, theme.Surface);
-            ctx.BorderRoundRect(x + w - 150, y + h - 32, 140, 24, 6, theme.SurfaceBorder);
-            ctx.DrawText(x + w - 144, y + h - 28, 128, 16, hud, theme.Muted, 11, false, true);
-        }
-
-        ctx.ResetClip();
     }
 
     private double SnapCoord(double v) {

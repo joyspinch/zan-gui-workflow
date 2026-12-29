@@ -12,13 +12,13 @@ public static class Program {
         WorkflowCanvas canvas = studio.Canvas();
         if (canvas.Graph().Nodes.Count != 5) { Console.WriteLine("FAIL ai-video preset"); return 1; }
 
-        // 预设切换
+        // 1) 预设切换
         studio.DispatchCommand("preset:ai-agent");
         if (canvas.Graph().Nodes.Count != 4) { Console.WriteLine("FAIL ai-agent preset"); return 1; }
         studio.DispatchCommand("preset:iot-rule");
         if (canvas.Graph().Nodes.Count != 3) { Console.WriteLine("FAIL iot-rule preset"); return 1; }
 
-        // 节点添加 + Undo/Redo + JSON 往返
+        // 2) 节点添加 + Undo/Redo + JSON 往返
         WorkflowNode? added = studio.SpawnTemplateNode("ai");
         if (added == null || canvas.Graph().Nodes.Count != 4) { Console.WriteLine("FAIL spawn"); return 1; }
         if (!canvas.Undo() || canvas.Graph().Nodes.Count != 3) { Console.WriteLine("FAIL undo"); return 1; }
@@ -27,7 +27,7 @@ public static class Program {
         string json = canvas.ExportJson();
         if (!json.Contains("i_mqtt")) { Console.WriteLine("FAIL export json"); return 1; }
 
-        // 真实 WorkflowRunner 执行 + 二次运行缓存命中
+        // 3) 真实 WorkflowRunner 执行 + 二次运行缓存命中
         studio.RunWorkflow();
         int firstRun = studio.LastExecutedCount();
         studio.RunWorkflow();
@@ -37,16 +37,85 @@ public static class Program {
             return 1;
         }
 
-        // 无头渲染验证
+        // 4) 贝塞尔边精确命中 + 右键上下文菜单元数据与回调 + 双击激活节点
+        WorkflowGraph g = canvas.Graph();
+        if (g.Edges.Count == 0) { Console.WriteLine("FAIL no edges"); return 1; }
+        WorkflowEdge e0 = g.Edges[0];
+        WorkflowNode? sn = g.FindNode(e0.FromNode);
+        WorkflowNode? dn = g.FindNode(e0.ToNode);
+        if (sn == null || dn == null) { Console.WriteLine("FAIL edge endpoints"); return 1; }
+        double midX = (sn.PortAnchorX(true) + dn.PortAnchorX(false)) * 0.5;
+        double midY = (sn.PortAnchorY(true, sn.OutputIndexOf(e0.FromPort)) + dn.PortAnchorY(false, dn.InputIndexOf(e0.ToPort))) * 0.5;
+        string hitEdge = canvas.HitTestEdge(midX, midY, 16.0);
+        if (hitEdge != e0.Id) { Console.WriteLine("FAIL bezier edge hit-test: " + hitEdge); return 1; }
+
+        int ctxCalls = 0;
+        string activatedId = "";
+        canvas.OnContextMenu = () => { ctxCalls = ctxCalls + 1; };
+        canvas.OnNodeActivate = (nid) => { activatedId = nid; };
+        // 先渲染一次建立视口尺寸
         List<DrawCmd> cmds = new List<DrawCmd>();
         PaintContext ctx = new PaintContext(cmds);
         Theme theme = new Theme();
         studio.Paint(ctx, theme, 0, 0, 1024, 640, 100);
-        if (ctx.CommandCount <= 20) { Console.WriteLine("FAIL paint cmds=" + ctx.CommandCount.ToString()); return 1; }
+        if (ctx.CommandCount <= 40) { Console.WriteLine("FAIL paint cmds=" + ctx.CommandCount.ToString()); return 1; }
 
-        Console.WriteLine("PASS workflow (nodes=" + canvas.Graph().Nodes.Count.ToString()
+        int sxNode = (int)g.Viewport.WorldToScreenX(sn.X + 40.0);
+        int syNode = (int)g.Viewport.WorldToScreenY(sn.Y + 40.0);
+        canvas.OnMouseDown(sxNode, syNode, 656, 602, 2, 0); // 右键节点
+        if (ctxCalls != 1 || canvas.ContextTargetKind != "node" || canvas.ContextTargetId != sn.Id) {
+            Console.WriteLine("FAIL context menu metadata: kind=" + canvas.ContextTargetKind); return 1;
+        }
+        canvas.OnDoubleClick(sxNode, syNode, 656, 602, 0); // 双击激活节点
+        if (activatedId != sn.Id) { Console.WriteLine("FAIL node double-click activate"); return 1; }
+
+        // 5) 分组创建 + 拖拽联动子节点 + 缩放 + 折叠
+        canvas.SelectAll();
+        WorkflowGroup? grp = canvas.GroupSelection();
+        if (grp == null || g.Groups.Count != 1) { Console.WriteLine("FAIL group selection"); return 1; }
+        double origGx = grp.X;
+        double origNx = sn.X;
+        int gHdrX = (int)g.Viewport.WorldToScreenX(grp.X + 30.0);
+        int gHdrY = (int)g.Viewport.WorldToScreenY(grp.Y + 12.0);
+        canvas.OnMouseDown(gHdrX, gHdrY, 656, 602, 0, 0);
+        canvas.OnMouseMove(gHdrX + 40, gHdrY + 20, 656, 602, true, 0);
+        canvas.OnMouseUp(gHdrX + 40, gHdrY + 20, 656, 602, 0, 0);
+        if (grp.X <= origGx || sn.X <= origNx) {
+            Console.WriteLine("FAIL group drag with children"); return 1;
+        }
+        // 双击分组标题折叠
+        int gHdrX2 = (int)g.Viewport.WorldToScreenX(grp.X + 30.0);
+        int gHdrY2 = (int)g.Viewport.WorldToScreenY(grp.Y + 12.0);
+        canvas.OnDoubleClick(gHdrX2, gHdrY2, 656, 602, 0);
+        if (!grp.Collapsed) { Console.WriteLine("FAIL group collapse toggle"); return 1; }
+        grp.Collapsed = false;
+
+        // 6) 交互式小地图点击跳转 + 底部 HUD 缩放按钮
+        double vpBeforeX = g.Viewport.X;
+        canvas.OnMouseDown(40, 560, 656, 602, 0, 0); // 点击左下角小地图
+        canvas.OnMouseUp(40, 560, 656, 602, 0, 0);
+        if (g.Viewport.X == vpBeforeX) { Console.WriteLine("FAIL minimap click jump"); return 1; }
+        double zBefore = g.Viewport.Zoom;
+        canvas.OnMouseDown(656 - 196 - 12 + 96, 602 - 26 - 12 + 12, 656, 602, 0, 0); // HUD "+" 按钮
+        if (g.Viewport.Zoom <= zBefore) { Console.WriteLine("FAIL HUD zoom in btn"); return 1; }
+
+        // 7) 系统剪贴板 Ctrl+C / Ctrl+V + 左侧节点库点击添加
+        canvas.SelectNode(sn.Id);
+        int beforeNodes = g.Nodes.Count;
+        canvas.OnKeyDown(67, 1); // Ctrl+C
+        canvas.OnKeyDown(86, 1); // Ctrl+V
+        if (g.Nodes.Count != beforeNodes + 1) { Console.WriteLine("FAIL Ctrl+C/V paste"); return 1; }
+        studio.OnMouseDown(50, 38 + 44, 1024, 640, 0, 0); // 点击左侧节点库第一项
+        if (g.Nodes.Count != beforeNodes + 2) { Console.WriteLine("FAIL studio palette click spawn"); return 1; }
+
+        // 终态重绘含小地图、HUD、分组、状态徽章
+        List<DrawCmd> finalCmds = new List<DrawCmd>();
+        studio.Paint(new PaintContext(finalCmds), theme, 0, 0, 1024, 640, 100);
+        if (finalCmds.Count <= 60) { Console.WriteLine("FAIL final paint cmds=" + finalCmds.Count.ToString()); return 1; }
+
+        Console.WriteLine("PASS workflow_full (7 domains verified, nodes=" + g.Nodes.Count.ToString()
             + ", run=" + firstRun.ToString() + ", cacheHits=" + secondHits.ToString()
-            + ", drawCmds=" + ctx.CommandCount.ToString() + ")");
+            + ", drawCmds=" + finalCmds.Count.ToString() + ")");
         return 0;
     }
 }
