@@ -6,7 +6,7 @@ namespace Zan.Gui.Workflow;
 // 工作流组件文案辅助：跟随 Lang.Code()，默认中文，仅当显式切换为 en* 时返回英文。
 public static class WorkflowLang {
     public static bool IsEnglish() {
-        string code = Lang.Code();
+        string? code = Lang.Code();
         if (code == null || code.Length < 2) { return false; }
         int c0 = code[0] & 255;
         int c1 = code[1] & 255;
