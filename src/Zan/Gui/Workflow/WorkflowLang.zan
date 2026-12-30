@@ -1,4 +1,3 @@
-using System;
 using Zan.Globalization;
 
 namespace Zan.Gui.Workflow;
