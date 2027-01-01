@@ -122,7 +122,7 @@ public partial class WorkflowCanvas : CustomWidget {
     }
 
     public override int MeasureHeight(int maxWidthPx, int scale) {
-        return this.PreferredHeight * scale / 100;
+        return PixelGrid.Scale(this.PreferredHeight, scale);
     }
 
     public WorkflowGraph Graph() { return this.graph; }

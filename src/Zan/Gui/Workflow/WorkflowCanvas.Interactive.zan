@@ -120,14 +120,22 @@ public partial class WorkflowCanvas {
         return null;
     }
 
+    private int EffectiveScale() {
+        return this.CurrentScale > 0 ? this.CurrentScale : 100;
+    }
+
     // 计算小地图在本地坐标系中的矩形与世界包围盒
     private bool GetMinimapGeometry(int w, int h,
                                     out int mx, out int my, out int mw, out int mh,
                                     out double minX, out double minY, out double worldW, out double worldH) {
-        mw = 156; mh = 96;
-        mx = 12; my = h - mh - 12;
+        int s = this.EffectiveScale();
+        mw = PixelGrid.Scale(156, s);
+        mh = PixelGrid.Scale(96, s);
+        int pad = PixelGrid.Scale(12, s);
+        mx = pad;
+        my = h - mh - pad;
         minX = 0.0; minY = 0.0; worldW = 800.0; worldH = 500.0;
-        if (!this.ShowMinimap || w < 380 || h < 220) { return false; }
+        if (!this.ShowMinimap || w < PixelGrid.Scale(380, s) || h < PixelGrid.Scale(220, s)) { return false; }
 
         bool any = false;
         double x0 = 0.0; double y0 = 0.0; double x1 = 0.0; double y1 = 0.0;
@@ -175,16 +183,18 @@ public partial class WorkflowCanvas {
     // 底部右侧交互式 HUD 按钮命中（0=缩小, 1=重置100%, 2=放大, 3=适配视口）
     private int HitTestHudButton(int localX, int localY, int w, int h) {
         if (!this.ShowHud) { return -1; }
-        int hudH = 26;
-        int hudY = h - hudH - 12;
-        int hudW = 196;
-        int hudX = w - hudW - 12;
+        int s = this.EffectiveScale();
+        int hudH = PixelGrid.Scale(26, s);
+        int pad = PixelGrid.Scale(12, s);
+        int hudY = h - hudH - pad;
+        int hudW = PixelGrid.Scale(196, s);
+        int hudX = w - hudW - pad;
         if (localX < hudX || localX > hudX + hudW || localY < hudY || localY > hudY + hudH) { return -1; }
         int rel = localX - hudX;
-        if (rel < 28) { return 0; }
-        if (rel < 84) { return 1; }
-        if (rel < 112) { return 2; }
-        if (rel < 156) { return 3; }
+        if (rel < PixelGrid.Scale(28, s)) { return 0; }
+        if (rel < PixelGrid.Scale(84, s)) { return 1; }
+        if (rel < PixelGrid.Scale(112, s)) { return 2; }
+        if (rel < PixelGrid.Scale(156, s)) { return 3; }
         return -1;
     }
 
@@ -625,7 +635,9 @@ public partial class WorkflowCanvas {
     }
 
     public override void Paint(PaintContext ctx, Theme theme, int x, int y, int w, int h, int scale) {
-        if (w <= 20 || h <= 20) { return; }
+        int s = scale > 0 ? scale : 100;
+        this.CurrentScale = s;
+        if (w <= PixelGrid.Scale(20, s) || h <= PixelGrid.Scale(20, s)) { return; }
         this.lastW = w;
         this.lastH = h;
 
@@ -638,32 +650,56 @@ public partial class WorkflowCanvas {
         // 1) 点阵网格
         if (this.ShowGrid && z >= 0.4) {
             int step = (int)((double)this.GridSize * z);
-            if (step < 12) { step = 12; }
+            int minStep = PixelGrid.Scale(12, s);
+            if (step < minStep) { step = minStep; }
+            int dot = PixelGrid.Scale(2, s);
+            if (dot < 1) { dot = 1; }
             int offX = ((int)vp.X) % step;
             int offY = ((int)vp.Y) % step;
             if (offX < 0) { offX = offX + step; }
             if (offY < 0) { offY = offY + step; }
             for (int gx = x + offX; gx < x + w; gx = gx + step) {
                 for (int gy = y + offY; gy < y + h; gy = gy + step) {
-                    ctx.FillRect(gx, gy, 2, 2, theme.SurfaceBorder);
+                    ctx.FillRect(gx, gy, dot, dot, theme.SurfaceBorder);
                 }
             }
         }
 
+        int rad8 = PixelGrid.Scale(8, s);
+        int line1 = PixelGrid.Scale(1, s);
+        if (line1 < 1) { line1 = 1; }
+        int line2 = PixelGrid.Scale(2, s);
+        if (line2 < 1) { line2 = 1; }
+        int line3 = PixelGrid.Scale(3, s);
+        if (line3 < 2) { line3 = 2; }
+
         // 2) 分组框（标题栏 + 折叠按钮 + 右下角缩放手柄）
+        int grpFont = theme.ScaleFontPx(12, s);
+        int grpPadX = PixelGrid.Scale(10, s);
+        int grpPadY = PixelGrid.Scale(6, s);
+        int grpTitleRight = PixelGrid.Scale(36, s);
+        int grpTitleH = PixelGrid.Scale(22, s);
+        int grpChevOff = PixelGrid.Scale(24, s);
+        int grpChevW = PixelGrid.Scale(18, s);
+        int grpChevH = PixelGrid.Scale(20, s);
+        int hnd12 = PixelGrid.Scale(12, s);
+        int hnd7 = PixelGrid.Scale(7, s);
+        int hnd4 = PixelGrid.Scale(4, s);
         for (int i = 0; i < this.graph.Groups.Count; i = i + 1) {
             WorkflowGroup g = this.graph.Groups[i];
             int gx = x + (int)vp.WorldToScreenX(g.X);
             int gy = y + (int)vp.WorldToScreenY(g.Y);
             int gw = (int)(g.Width * z);
             int gh = (int)(g.EffectiveHeight() * z);
-            ctx.FillRoundRect(gx, gy, gw, gh, 8, theme.Surface);
-            ctx.BorderRoundRect(gx, gy, gw, gh, 8, g.Id == this.selectedGroupId ? theme.Accent : theme.SurfaceBorder);
-            ctx.DrawText(gx + 10, gy + 6, gw - 36, 22, g.Title, theme.Muted, 12, true, false);
-            ctx.DrawText(gx + gw - 24, gy + 6, 18, 20, g.Collapsed ? "▸" : "▾", theme.Muted, 12, true, true);
+            ctx.FillRoundRect(gx, gy, gw, gh, rad8, theme.Surface);
+            ctx.BorderRoundRect(gx, gy, gw, gh, rad8, g.Id == this.selectedGroupId ? theme.Accent : theme.SurfaceBorder);
+            ctx.DrawText(gx + grpPadX, gy + grpPadY, gw - grpTitleRight, grpTitleH, g.Title, theme.Muted, grpFont, true, false);
+            int gChevHalf = PixelGrid.Scale(4, s);
+            if (gChevHalf < 3) { gChevHalf = 3; }
+            this.DrawChevron(ctx, gx + gw - grpChevOff + grpChevW / 2, gy + grpPadY + grpChevH / 2, gChevHalf, line1 > 1 ? line1 : 1, theme.Muted, g.Collapsed);
             if (!g.Collapsed) {
-                ctx.DrawLine(gx + gw - 12, gy + gh - 4, gx + gw - 4, gy + gh - 12, 1, theme.Muted);
-                ctx.DrawLine(gx + gw - 7, gy + gh - 4, gx + gw - 4, gy + gh - 7, 1, theme.Muted);
+                ctx.DrawLine(gx + gw - hnd12, gy + gh - hnd4, gx + gw - hnd4, gy + gh - hnd12, line1, theme.Muted);
+                ctx.DrawLine(gx + gw - hnd7, gy + gh - hnd4, gx + gw - hnd4, gy + gh - hnd7, line1, theme.Muted);
             }
         }
 
@@ -674,12 +710,12 @@ public partial class WorkflowCanvas {
                 int sx = x + (int)vp.WorldToScreenX(gd.Coord);
                 int sy0 = y + (int)vp.WorldToScreenY(gd.From);
                 int sy1 = y + (int)vp.WorldToScreenY(gd.To);
-                ctx.DrawLine(sx, sy0, sx, sy1, 1, theme.Accent);
+                ctx.DrawLine(sx, sy0, sx, sy1, line1, theme.Accent);
             } else {
                 int sy = y + (int)vp.WorldToScreenY(gd.Coord);
                 int sx0 = x + (int)vp.WorldToScreenX(gd.From);
                 int sx1 = x + (int)vp.WorldToScreenX(gd.To);
-                ctx.DrawLine(sx0, sy, sx1, sy, 1, theme.Accent);
+                ctx.DrawLine(sx0, sy, sx1, sy, line1, theme.Accent);
             }
         }
 
@@ -705,7 +741,7 @@ public partial class WorkflowCanvas {
             bool isSel = e.Id == this.selectedEdgeId;
             bool isHov = e.Id == this.hoveredEdgeId;
             int col = isSplice ? theme.Success : ((isSel || isHov) ? theme.Accent : theme.Muted);
-            int thick = (isSel || isSplice) ? 3 : 2;
+            int thick = (isSel || isSplice) ? line3 : line2;
             ctx.DrawBezier(sx0, sy0, cx1, sy0, cx2, sy3, sx3, sy3, thick, col, 18);
         }
 
@@ -722,19 +758,25 @@ public partial class WorkflowCanvas {
                 int sy3 = y + (int)vp.WorldToScreenY(this.wireMouseWorldY);
                 int wCol = this.wireWarnText != "" ? theme.Danger : theme.Accent;
                 ctx.DrawBezier(sx0, sy0, x + (int)vp.WorldToScreenX(wx0 + ctrl), sy0,
-                    x + (int)vp.WorldToScreenX(this.wireMouseWorldX - ctrl), sy3, sx3, sy3, 2, wCol, 16);
+                    x + (int)vp.WorldToScreenX(this.wireMouseWorldX - ctrl), sy3, sx3, sy3, line2, wCol, 16);
             }
         }
 
         // Alt 剪刀划断线
         if (this.dragMode == 4) {
             ctx.DrawLine(x + (int)vp.WorldToScreenX(this.scissorX0), y + (int)vp.WorldToScreenY(this.scissorY0),
-                x + (int)vp.WorldToScreenX(this.scissorX1), y + (int)vp.WorldToScreenY(this.scissorY1), 2, theme.Danger);
+                x + (int)vp.WorldToScreenX(this.scissorX1), y + (int)vp.WorldToScreenY(this.scissorY1), line2, theme.Danger);
         }
 
         // 5) 节点卡片、状态徽章、进度条、预览摘要与端口
         int fsTitle = (int)(12.0 * z); if (fsTitle < 9) { fsTitle = 9; }
         int fsSub = (int)(10.0 * z); if (fsSub < 8) { fsSub = 8; }
+        int portRad = PixelGrid.Scale(4, s);
+        if (portRad < 3) { portRad = 3; }
+        int stDotRad = PixelGrid.Scale(3, s);
+        if (stDotRad < 2) { stDotRad = 2; }
+        int progH = PixelGrid.Scale(3, s);
+        if (progH < 2) { progH = 2; }
         for (int i = 0; i < this.graph.Nodes.Count; i = i + 1) {
             WorkflowNode n = this.graph.Nodes[i];
             if (this.IsNodeHiddenByCollapsedGroup(n)) { continue; }
@@ -747,44 +789,67 @@ public partial class WorkflowCanvas {
             bool sel = this.IsNodeSelected(n.Id);
             bool hov = n.Id == this.hoveredNodeId;
             int catCol = this.CategoryColor(n.Category, theme);
-            ctx.FillRoundRect(nx, ny, nw, nh, 8, theme.Surface);
-            ctx.FillRect(nx + 1, ny + 1, nw - 2, (int)(4.0 * z) + 2, catCol);
-            ctx.BorderRoundRect(nx, ny, nw, nh, 8, sel ? theme.Accent : (hov ? theme.AccentHover : theme.SurfaceBorder));
+            int accentH = (int)(4.0 * z);
+            if (accentH < 3) { accentH = 3; }
+            int padX = (int)(10.0 * z);
+            if (padX < 6) { padX = 6; }
+            int padRight = (int)(26.0 * z);
+            if (padRight < 18) { padRight = 18; }
+            int titleY = ny + accentH + (int)(5.0 * z);
+            int titleH = (int)(18.0 * z);
+            if (titleH < fsTitle + 2) { titleH = fsTitle + 2; }
+            int subY = titleY + titleH + (int)(1.0 * z);
+            int subH = (int)(14.0 * z);
+            if (subH < fsSub + 2) { subH = fsSub + 2; }
+            int portLblGap = (int)(8.0 * z);
+            if (portLblGap < 6) { portLblGap = 6; }
+            int portLblH = (int)(14.0 * z);
+            if (portLblH < fsSub + 2) { portLblH = fsSub + 2; }
+            int chevHalf = (int)(3.5 * z);
+            if (chevHalf < 3) { chevHalf = 3; }
 
-            ctx.DrawText(nx + 10, ny + 8, nw - 36, 18, n.Title, theme.Text, fsTitle, true, false);
+            ctx.FillRoundRect(nx, ny, nw, nh, rad8, theme.Surface);
+            ctx.FillRect(nx + 2, ny + 1, nw - 4, accentH, catCol);
+            ctx.BorderRoundRect(nx, ny, nw, nh, rad8, sel ? theme.Accent : (hov ? theme.AccentHover : theme.SurfaceBorder));
+
+            ctx.DrawText(nx + padX, titleY, nw - padX - padRight, titleH, n.Title, theme.Text, fsTitle, true, false);
             if (z >= 0.55) {
-                ctx.DrawText(nx + nw - 22, ny + 8, 16, 16, n.Collapsed ? "▸" : "▾", theme.Muted, fsSub, true, true);
+                int chevCx = nx + nw - (int)(14.0 * z);
+                int chevCy = titleY + titleH / 2;
+                this.DrawChevron(ctx, chevCx, chevCy, chevHalf, line1 > 1 ? line1 : 1, theme.Muted, n.Collapsed);
             }
             if (n.Subtitle != "" && z >= 0.55) {
-                ctx.DrawText(nx + 10, ny + 24, nw - 20, 14, n.Subtitle, theme.Muted, fsSub, false, false);
+                ctx.DrawText(nx + padX, subY, nw - padX * 2, subH, n.Subtitle, theme.Muted, fsSub, false, false);
             }
             if (!n.Collapsed && z >= 0.45) {
                 for (int p = 0; p < n.Inputs.Count; p = p + 1) {
                     int px = x + (int)vp.WorldToScreenX(n.PortAnchorX(false));
                     int py = y + (int)vp.WorldToScreenY(n.PortAnchorY(false, p));
-                    ctx.FillCircle(px, py, 4, theme.Accent);
-                    ctx.DrawText(px + 8, py - 7, nw / 2 - 12, 14, n.Inputs[p].Label, theme.Muted, fsSub, false, false);
+                    ctx.FillCircle(px, py, portRad, theme.Accent);
+                    ctx.DrawText(px + portLblGap, py - portLblH / 2, nw / 2 - portLblGap - 4, portLblH, n.Inputs[p].Label, theme.Muted, fsSub, false, false);
                 }
                 for (int p = 0; p < n.Outputs.Count; p = p + 1) {
                     int px = x + (int)vp.WorldToScreenX(n.PortAnchorX(true));
                     int py = y + (int)vp.WorldToScreenY(n.PortAnchorY(true, p));
-                    ctx.FillCircle(px, py, 4, catCol);
+                    ctx.FillCircle(px, py, portRad, catCol);
                     string outLbl = n.Outputs[p].Label;
-                    int maxOutW = nw / 2 - 12;
+                    int maxOutW = nw / 2 - portLblGap - 4;
                     int outTw = ctx.MeasureText(outLbl, fsSub, false);
-                    int outX = outTw < maxOutW ? (px - 8 - outTw) : (px - 8 - maxOutW);
-                    ctx.DrawText(outX, py - 7, px - 8 - outX, 14, outLbl, theme.Muted, fsSub, false, false);
+                    int outX = outTw < maxOutW ? (px - portLblGap - outTw) : (px - portLblGap - maxOutW);
+                    ctx.DrawText(outX, py - portLblH / 2, px - portLblGap - outX, portLblH, outLbl, theme.Muted, fsSub, false, false);
                 }
                 // 状态条与进度条
                 if (n.Status != "" && n.Status != "idle") {
                     int stCol = this.StatusColor(n.Status, theme);
-                    int barY = ny + nh - 16;
-                    ctx.FillCircle(nx + 12, barY + 6, 3, stCol);
+                    int stH = (int)(14.0 * z);
+                    if (stH < fsSub + 2) { stH = fsSub + 2; }
+                    int barY = ny + nh - stH - (int)(4.0 * z);
+                    ctx.FillCircle(nx + padX + stDotRad, barY + stH / 2, stDotRad, stCol);
                     string stTxt = n.Preview != "" ? n.Preview : WorkflowLang.StatusLabel(n.Status);
-                    ctx.DrawText(nx + 20, barY, nw - 28, 13, stTxt, stCol, fsSub, false, false);
+                    ctx.DrawText(nx + padX + stDotRad * 2 + 4, barY, nw - padX * 2 - stDotRad * 2 - 4, stH, stTxt, stCol, fsSub, false, false);
                     if (n.Progress > 0 && n.Progress < 100) {
-                        int pw = (nw - 20) * n.Progress / 100;
-                        ctx.FillRect(nx + 10, ny + nh - 4, pw, 3, stCol);
+                        int pw = (nw - padX * 2) * n.Progress / 100;
+                        ctx.FillRect(nx + padX, ny + nh - progH - 1, pw, progH, stCol);
                     }
                 }
             }
@@ -801,18 +866,24 @@ public partial class WorkflowCanvas {
             int rw = sx0 < sx1 ? (sx1 - sx0) : (sx0 - sx1);
             int rh = sy0 < sy1 ? (sy1 - sy0) : (sy0 - sy1);
             ctx.FillRect(rx, ry, rw, rh, unchecked((int)0x263B82F6));
-            ctx.BorderRoundRect(rx, ry, rw, rh, 2, theme.Accent);
+            ctx.BorderRoundRect(rx, ry, rw, rh, PixelGrid.Scale(2, s), theme.Accent);
         }
 
         // 7) 连线拒绝即时提示浮层
         if (this.wireWarnText != "") {
-            int tw = ctx.MeasureText(this.wireWarnText, 11, true) + 18;
-            int wxp = x + this.wireWarnScreenX + 12;
-            int wyp = y + this.wireWarnScreenY - 28;
-            if (wxp + tw > x + w - 8) { wxp = x + w - tw - 8; }
-            if (wyp < y + 8) { wyp = y + 8; }
-            ctx.FillRoundRect(wxp, wyp, tw, 24, 5, theme.Danger);
-            ctx.DrawText(wxp + 8, wyp + 4, tw - 16, 16, this.wireWarnText, theme.AccentText, 11, true, false);
+            int warnFont = theme.ScaleFontPx(11, s);
+            int warnPadX = PixelGrid.Scale(18, s);
+            int warnH = PixelGrid.Scale(24, s);
+            int warnOffX = PixelGrid.Scale(12, s);
+            int warnOffY = PixelGrid.Scale(28, s);
+            int warnMargin = PixelGrid.Scale(8, s);
+            int tw = ctx.MeasureText(this.wireWarnText, warnFont, true) + warnPadX;
+            int wxp = x + this.wireWarnScreenX + warnOffX;
+            int wyp = y + this.wireWarnScreenY - warnOffY;
+            if (wxp + tw > x + w - warnMargin) { wxp = x + w - tw - warnMargin; }
+            if (wyp < y + warnMargin) { wyp = y + warnMargin; }
+            ctx.FillRoundRect(wxp, wyp, tw, warnH, PixelGrid.Scale(5, s), theme.Danger);
+            ctx.DrawText(wxp + warnMargin, wyp + PixelGrid.Scale(4, s), tw - warnMargin * 2, PixelGrid.Scale(16, s), this.wireWarnText, theme.AccentText, warnFont, true, false);
         }
 
         // 8) 交互式小地图（左下角）
@@ -821,15 +892,19 @@ public partial class WorkflowCanvas {
         if (this.GetMinimapGeometry(w, h, out mx, out my, out mw, out mh, out minX, out minY, out worldW, out worldH)) {
             int absX = x + mx;
             int absY = y + my;
-            ctx.FillRoundRect(absX, absY, mw, mh, 6, theme.Surface);
-            ctx.BorderRoundRect(absX, absY, mw, mh, 6, theme.SurfaceBorder);
+            int rad6 = PixelGrid.Scale(6, s);
+            int rad2 = PixelGrid.Scale(2, s);
+            int minNW = PixelGrid.Scale(4, s);
+            int minNH = PixelGrid.Scale(3, s);
+            ctx.FillRoundRect(absX, absY, mw, mh, rad6, theme.Surface);
+            ctx.BorderRoundRect(absX, absY, mw, mh, rad6, theme.SurfaceBorder);
             for (int i = 0; i < this.graph.Nodes.Count; i = i + 1) {
                 WorkflowNode n = this.graph.Nodes[i];
                 int nx = absX + (int)((n.X - minX) * (double)mw / worldW);
                 int ny = absY + (int)((n.Y - minY) * (double)mh / worldH);
                 int nw = (int)(n.EffectiveWidth() * (double)mw / worldW);
                 int nh = (int)(n.EstimateHeight() * (double)mh / worldH);
-                if (nw < 4) { nw = 4; } if (nh < 3) { nh = 3; }
+                if (nw < minNW) { nw = minNW; } if (nh < minNH) { nh = minNH; }
                 ctx.FillRect(nx, ny, nw, nh, this.IsNodeSelected(n.Id) ? theme.Accent : this.CategoryColor(n.Category, theme));
             }
             // 当前视口框
@@ -844,30 +919,59 @@ public partial class WorkflowCanvas {
             if (vx < absX) { vx = absX; } if (vy < absY) { vy = absY; }
             if (vx + vwr > absX + mw) { vwr = absX + mw - vx; }
             if (vy + vhr > absY + mh) { vhr = absY + mh - vy; }
-            if (vwr > 2 && vhr > 2) { ctx.BorderRoundRect(vx, vy, vwr, vhr, 2, theme.Accent); }
+            if (vwr > rad2 && vhr > rad2) { ctx.BorderRoundRect(vx, vy, vwr, vhr, rad2, theme.Accent); }
         }
 
         // 9) 交互式底部缩放 HUD 工具条（-, 100%, +, Fit, N/E）
         if (this.ShowHud) {
-            int hudH = 26;
-            int hudW = 196;
-            int hudX = x + w - hudW - 12;
-            int hudY = y + h - hudH - 12;
-            ctx.FillRoundRect(hudX, hudY, hudW, hudH, 6, theme.Surface);
-            ctx.BorderRoundRect(hudX, hudY, hudW, hudH, 6, theme.SurfaceBorder);
+            int hudH = PixelGrid.Scale(26, s);
+            int hudW = PixelGrid.Scale(196, s);
+            int hudPad = PixelGrid.Scale(12, s);
+            int hudX = x + w - hudW - hudPad;
+            int hudY = y + h - hudH - hudPad;
+            int rad6 = PixelGrid.Scale(6, s);
+            int rad4 = PixelGrid.Scale(4, s);
+            int ins2 = PixelGrid.Scale(2, s);
+            int x28 = PixelGrid.Scale(28, s);
+            int x84 = PixelGrid.Scale(84, s);
+            int x112 = PixelGrid.Scale(112, s);
+            int x156 = PixelGrid.Scale(156, s);
+            int hudFont12 = theme.ScaleFontPx(12, s);
+            int hudFont11 = theme.ScaleFontPx(11, s);
+            int hudFont10 = theme.ScaleFontPx(10, s);
+            int yOff4 = PixelGrid.Scale(4, s);
+            int yOff5 = PixelGrid.Scale(5, s);
+            int txtH18 = PixelGrid.Scale(18, s);
+            int txtH16 = PixelGrid.Scale(16, s);
+            ctx.FillRoundRect(hudX, hudY, hudW, hudH, rad6, theme.Surface);
+            ctx.BorderRoundRect(hudX, hudY, hudW, hudH, rad6, theme.SurfaceBorder);
             int pct = (int)(z * 100.0 + 0.5);
-            if (this.hoveredHudBtn == 0) { ctx.FillRoundRect(hudX + 2, hudY + 2, 24, hudH - 4, 4, theme.RowHover); }
-            ctx.DrawText(hudX, hudY + 4, 28, 18, "−", theme.Text, 12, true, true);
-            if (this.hoveredHudBtn == 1) { ctx.FillRoundRect(hudX + 28, hudY + 2, 54, hudH - 4, 4, theme.RowHover); }
-            ctx.DrawText(hudX + 28, hudY + 5, 56, 16, pct.ToString() + "%", theme.Text, 11, false, true);
-            if (this.hoveredHudBtn == 2) { ctx.FillRoundRect(hudX + 84, hudY + 2, 26, hudH - 4, 4, theme.RowHover); }
-            ctx.DrawText(hudX + 84, hudY + 4, 28, 18, "+", theme.Text, 12, true, true);
-            if (this.hoveredHudBtn == 3) { ctx.FillRoundRect(hudX + 112, hudY + 2, 42, hudH - 4, 4, theme.RowHover); }
-            ctx.DrawText(hudX + 112, hudY + 5, 44, 16, "Fit", theme.Accent, 11, true, true);
+            if (this.hoveredHudBtn == 0) { ctx.FillRoundRect(hudX + ins2, hudY + ins2, x28 - ins2 * 2, hudH - ins2 * 2, rad4, theme.RowHover); }
+            ctx.DrawText(hudX, hudY + yOff4, x28, txtH18, "−", theme.Text, hudFont12, true, true);
+            if (this.hoveredHudBtn == 1) { ctx.FillRoundRect(hudX + x28, hudY + ins2, x84 - x28 - ins2, hudH - ins2 * 2, rad4, theme.RowHover); }
+            ctx.DrawText(hudX + x28, hudY + yOff5, x84 - x28, txtH16, pct.ToString() + "%", theme.Text, hudFont11, false, true);
+            if (this.hoveredHudBtn == 2) { ctx.FillRoundRect(hudX + x84, hudY + ins2, x112 - x84 - ins2, hudH - ins2 * 2, rad4, theme.RowHover); }
+            ctx.DrawText(hudX + x84, hudY + yOff4, x112 - x84, txtH18, "+", theme.Text, hudFont12, true, true);
+            if (this.hoveredHudBtn == 3) { ctx.FillRoundRect(hudX + x112, hudY + ins2, x156 - x112 - ins2, hudH - ins2 * 2, rad4, theme.RowHover); }
+            ctx.DrawText(hudX + x112, hudY + yOff5, x156 - x112, txtH16, "Fit", theme.Accent, hudFont11, true, true);
             string stat = this.graph.Nodes.Count.ToString() + "/" + this.graph.Edges.Count.ToString();
-            ctx.DrawText(hudX + 156, hudY + 5, 38, 16, stat, theme.Muted, 10, false, true);
+            ctx.DrawText(hudX + x156, hudY + yOff5, hudW - x156 - ins2, txtH16, stat, theme.Muted, hudFont10, false, true);
         }
 
         ctx.ResetClip();
+    }
+
+    private void DrawChevron(PaintContext ctx, int cx, int cy, int half, int thick, int col, bool collapsed) {
+        if (collapsed) {
+            int x0 = cx - half / 2;
+            int x1 = cx + half / 2;
+            ctx.DrawLine(x0, cy - half, x1, cy, thick, col);
+            ctx.DrawLine(x1, cy, x0, cy + half, thick, col);
+        } else {
+            int y0 = cy - half / 2;
+            int y1 = cy + half / 2;
+            ctx.DrawLine(cx - half, y0, cx, y1, thick, col);
+            ctx.DrawLine(cx, y1, cx + half, y0, thick, col);
+        }
     }
 }

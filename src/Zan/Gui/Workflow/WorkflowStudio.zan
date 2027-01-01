@@ -30,7 +30,7 @@ public class WorkflowStudio : CustomWidget {
     }
 
     public override int MeasureHeight(int maxWidthPx, int scale) {
-        return this.PreferredHeight * scale / 100;
+        return PixelGrid.Scale(this.PreferredHeight, scale);
     }
 
     public WorkflowCanvas Canvas() { return this.canvas; }
@@ -193,24 +193,31 @@ public class WorkflowStudio : CustomWidget {
         return theme.AccentHover;
     }
 
+    private int EffectiveScale() {
+        return this.CurrentScale > 0 ? this.CurrentScale : 100;
+    }
+
     public override void OnMouseDown(int localX, int localY, int widthPx, int heightPx, int button, int modifiers) {
-        int barH = 38;
+        int s = this.EffectiveScale();
+        this.canvas.CurrentScale = s;
+        int barH = PixelGrid.Scale(38, s);
         if (localY < barH) {
-            if (localX < 76) { this.DispatchCommand("run"); }
-            else if (localX < 148) { this.DispatchCommand("layout"); }
-            else if (localX < 212) { this.DispatchCommand("fit"); }
-            else if (localX < 272) { this.DispatchCommand("undo"); }
-            else if (localX < 332) { this.DispatchCommand("redo"); }
-            else if (localX < 392) { this.DispatchCommand("group"); }
-            else if (localX < 462) { this.DispatchCommand("clear_cache"); }
+            if (localX < PixelGrid.Scale(76, s)) { this.DispatchCommand("run"); }
+            else if (localX < PixelGrid.Scale(148, s)) { this.DispatchCommand("layout"); }
+            else if (localX < PixelGrid.Scale(212, s)) { this.DispatchCommand("fit"); }
+            else if (localX < PixelGrid.Scale(272, s)) { this.DispatchCommand("undo"); }
+            else if (localX < PixelGrid.Scale(332, s)) { this.DispatchCommand("redo"); }
+            else if (localX < PixelGrid.Scale(392, s)) { this.DispatchCommand("group"); }
+            else if (localX < PixelGrid.Scale(462, s)) { this.DispatchCommand("clear_cache"); }
             return;
         }
-        int leftW = (this.showPalette && widthPx >= 640) ? 168 : 0;
-        int rightW = (this.showInspector && widthPx >= 820) ? 200 : 0;
+        int leftW = (this.showPalette && widthPx >= PixelGrid.Scale(640, s)) ? PixelGrid.Scale(168, s) : 0;
+        int rightW = (this.showInspector && widthPx >= PixelGrid.Scale(820, s)) ? PixelGrid.Scale(200, s) : 0;
         if (leftW > 0 && localX < leftW) {
-            int relY = localY - barH - 36;
-            if (relY >= 0) {
-                int idx = relY / 42;
+            int relY = localY - barH - PixelGrid.Scale(36, s);
+            int stepY = PixelGrid.Scale(42, s);
+            if (relY >= 0 && stepY > 0) {
+                int idx = relY / stepY;
                 if (idx >= 0 && idx < 5) {
                     this.SpawnTemplateNode(WorkflowStudio.PaletteCategoryAt(idx));
                     this.statusText = WorkflowLang.T("已添加节点：", "Added: ") + WorkflowStudio.PaletteTitleAt(idx);
@@ -225,11 +232,15 @@ public class WorkflowStudio : CustomWidget {
     }
 
     public override void OnMouseMove(int localX, int localY, int widthPx, int heightPx, bool dragging, int modifiers) {
-        int barH = 38;
-        int leftW = (this.showPalette && widthPx >= 640) ? 168 : 0;
-        int rightW = (this.showInspector && widthPx >= 820) ? 200 : 0;
-        if (leftW > 0 && localX < leftW && localY >= barH + 36) {
-            int idx = (localY - barH - 36) / 42;
+        int s = this.EffectiveScale();
+        this.canvas.CurrentScale = s;
+        int barH = PixelGrid.Scale(38, s);
+        int leftW = (this.showPalette && widthPx >= PixelGrid.Scale(640, s)) ? PixelGrid.Scale(168, s) : 0;
+        int rightW = (this.showInspector && widthPx >= PixelGrid.Scale(820, s)) ? PixelGrid.Scale(200, s) : 0;
+        int topOff = PixelGrid.Scale(36, s);
+        int stepY = PixelGrid.Scale(42, s);
+        if (leftW > 0 && localX < leftW && localY >= barH + topOff && stepY > 0) {
+            int idx = (localY - barH - topOff) / stepY;
             this.hoverPaletteIdx = (idx >= 0 && idx < 5) ? idx : -1;
         } else {
             this.hoverPaletteIdx = -1;
@@ -238,17 +249,21 @@ public class WorkflowStudio : CustomWidget {
     }
 
     public override void OnMouseUp(int localX, int localY, int widthPx, int heightPx, int button, int modifiers) {
-        int barH = 38;
-        int leftW = (this.showPalette && widthPx >= 640) ? 168 : 0;
-        int rightW = (this.showInspector && widthPx >= 820) ? 200 : 0;
+        int s = this.EffectiveScale();
+        this.canvas.CurrentScale = s;
+        int barH = PixelGrid.Scale(38, s);
+        int leftW = (this.showPalette && widthPx >= PixelGrid.Scale(640, s)) ? PixelGrid.Scale(168, s) : 0;
+        int rightW = (this.showInspector && widthPx >= PixelGrid.Scale(820, s)) ? PixelGrid.Scale(200, s) : 0;
         this.canvas.OnMouseUp(localX - leftW, localY - barH, widthPx - leftW - rightW, heightPx - barH, button, modifiers);
         this.RefreshInspector();
     }
 
     public override void OnDoubleClick(int localX, int localY, int widthPx, int heightPx, int modifiers) {
-        int barH = 38;
-        int leftW = (this.showPalette && widthPx >= 640) ? 168 : 0;
-        int rightW = (this.showInspector && widthPx >= 820) ? 200 : 0;
+        int s = this.EffectiveScale();
+        this.canvas.CurrentScale = s;
+        int barH = PixelGrid.Scale(38, s);
+        int leftW = (this.showPalette && widthPx >= PixelGrid.Scale(640, s)) ? PixelGrid.Scale(168, s) : 0;
+        int rightW = (this.showInspector && widthPx >= PixelGrid.Scale(820, s)) ? PixelGrid.Scale(200, s) : 0;
         if (localY >= barH && localX >= leftW && localX < widthPx - rightW) {
             this.canvas.OnDoubleClick(localX - leftW, localY - barH, widthPx - leftW - rightW, heightPx - barH, modifiers);
             this.RefreshInspector();
@@ -256,9 +271,11 @@ public class WorkflowStudio : CustomWidget {
     }
 
     public override void OnWheel(int localX, int localY, int widthPx, int heightPx, int deltaX, int deltaY, int modifiers) {
-        int barH = 38;
-        int leftW = (this.showPalette && widthPx >= 640) ? 168 : 0;
-        int rightW = (this.showInspector && widthPx >= 820) ? 200 : 0;
+        int s = this.EffectiveScale();
+        this.canvas.CurrentScale = s;
+        int barH = PixelGrid.Scale(38, s);
+        int leftW = (this.showPalette && widthPx >= PixelGrid.Scale(640, s)) ? PixelGrid.Scale(168, s) : 0;
+        int rightW = (this.showInspector && widthPx >= PixelGrid.Scale(820, s)) ? PixelGrid.Scale(200, s) : 0;
         this.canvas.OnWheel(localX - leftW, localY - barH, widthPx - leftW - rightW, heightPx - barH, deltaX, deltaY, modifiers);
     }
 
@@ -273,52 +290,81 @@ public class WorkflowStudio : CustomWidget {
 
     public override void Paint(PaintContext ctx, Theme theme, int x, int y, int w, int h, int scale) {
         if (w <= 20 || h <= 20) { return; }
-        int barH = 38;
+        int s = scale > 0 ? scale : 100;
+        this.CurrentScale = s;
+        this.canvas.CurrentScale = s;
+        int barH = PixelGrid.Scale(38, s);
+        int btnY = y + PixelGrid.Scale(6, s);
+        int btnH = PixelGrid.Scale(26, s);
+        int txtY = y + PixelGrid.Scale(10, s);
+        int txtH = PixelGrid.Scale(18, s);
+        int btnRad = PixelGrid.Scale(5, s);
+        int fs12 = theme.ScaleFontPx(12, s);
+        int fs11 = theme.ScaleFontPx(11, s);
+
         ctx.FillRect(x, y, w, barH, theme.Surface);
         ctx.DrawLine(x, y + barH, x + w, y + barH, 1, theme.SurfaceBorder);
 
-        ctx.FillRoundRect(x + 8, y + 6, 64, 26, 5, theme.Accent);
-        ctx.DrawText(x + 8, y + 10, 64, 18, WorkflowLang.T("运行", "Run"), theme.AccentText, 12, true, true);
-        ctx.FillRoundRect(x + 78, y + 6, 64, 26, 5, theme.BtnBg);
-        ctx.DrawText(x + 78, y + 10, 64, 18, WorkflowLang.T("排版", "Layout"), theme.Text, 12, false, true);
-        ctx.FillRoundRect(x + 148, y + 6, 58, 26, 5, theme.BtnBg);
-        ctx.DrawText(x + 148, y + 10, 58, 18, WorkflowLang.T("适配", "Fit"), theme.Text, 12, false, true);
-        ctx.FillRoundRect(x + 212, y + 6, 54, 26, 5, theme.BtnBg);
-        ctx.DrawText(x + 212, y + 10, 54, 18, WorkflowLang.T("撤销", "Undo"), this.canvas.CanUndo() ? theme.Text : theme.Muted, 11, false, true);
-        ctx.FillRoundRect(x + 272, y + 6, 54, 26, 5, theme.BtnBg);
-        ctx.DrawText(x + 272, y + 10, 54, 18, WorkflowLang.T("重做", "Redo"), this.canvas.CanRedo() ? theme.Text : theme.Muted, 11, false, true);
-        ctx.FillRoundRect(x + 332, y + 6, 54, 26, 5, theme.BtnBg);
-        ctx.DrawText(x + 332, y + 10, 54, 18, WorkflowLang.T("分组", "Group"), theme.Text, 11, false, true);
-        ctx.FillRoundRect(x + 392, y + 6, 64, 26, 5, theme.BtnBg);
-        ctx.DrawText(x + 392, y + 10, 64, 18, WorkflowLang.T("清缓存", "Cache"), theme.Text, 11, false, true);
-        if (w > 500) {
-            ctx.DrawText(x + 468, y + 10, w - 478, 18, this.statusText, theme.Muted, 11, false, false);
+        int b0x = x + PixelGrid.Scale(8, s); int b0w = PixelGrid.Scale(64, s);
+        ctx.FillRoundRect(b0x, btnY, b0w, btnH, btnRad, theme.Accent);
+        ctx.DrawText(b0x, txtY, b0w, txtH, WorkflowLang.T("运行", "Run"), theme.AccentText, fs12, true, true);
+        int b1x = x + PixelGrid.Scale(78, s); int b1w = PixelGrid.Scale(64, s);
+        ctx.FillRoundRect(b1x, btnY, b1w, btnH, btnRad, theme.BtnBg);
+        ctx.DrawText(b1x, txtY, b1w, txtH, WorkflowLang.T("排版", "Layout"), theme.Text, fs12, false, true);
+        int b2x = x + PixelGrid.Scale(148, s); int b2w = PixelGrid.Scale(58, s);
+        ctx.FillRoundRect(b2x, btnY, b2w, btnH, btnRad, theme.BtnBg);
+        ctx.DrawText(b2x, txtY, b2w, txtH, WorkflowLang.T("适配", "Fit"), theme.Text, fs12, false, true);
+        int b3x = x + PixelGrid.Scale(212, s); int b3w = PixelGrid.Scale(54, s);
+        ctx.FillRoundRect(b3x, btnY, b3w, btnH, btnRad, theme.BtnBg);
+        ctx.DrawText(b3x, txtY, b3w, txtH, WorkflowLang.T("撤销", "Undo"), this.canvas.CanUndo() ? theme.Text : theme.Muted, fs11, false, true);
+        int b4x = x + PixelGrid.Scale(272, s); int b4w = PixelGrid.Scale(54, s);
+        ctx.FillRoundRect(b4x, btnY, b4w, btnH, btnRad, theme.BtnBg);
+        ctx.DrawText(b4x, txtY, b4w, txtH, WorkflowLang.T("重做", "Redo"), this.canvas.CanRedo() ? theme.Text : theme.Muted, fs11, false, true);
+        int b5x = x + PixelGrid.Scale(332, s); int b5w = PixelGrid.Scale(54, s);
+        ctx.FillRoundRect(b5x, btnY, b5w, btnH, btnRad, theme.BtnBg);
+        ctx.DrawText(b5x, txtY, b5w, txtH, WorkflowLang.T("分组", "Group"), theme.Text, fs11, false, true);
+        int b6x = x + PixelGrid.Scale(392, s); int b6w = PixelGrid.Scale(64, s);
+        ctx.FillRoundRect(b6x, btnY, b6w, btnH, btnRad, theme.BtnBg);
+        ctx.DrawText(b6x, txtY, b6w, txtH, WorkflowLang.T("清缓存", "Cache"), theme.Text, fs11, false, true);
+        if (w > PixelGrid.Scale(500, s)) {
+            int stX = x + PixelGrid.Scale(468, s);
+            ctx.DrawText(stX, txtY, w - PixelGrid.Scale(478, s), txtH, this.statusText, theme.Muted, fs11, false, false);
         }
 
-        int leftW = (this.showPalette && w >= 640) ? 168 : 0;
-        int rightW = (this.showInspector && w >= 820) ? 200 : 0;
+        int leftW = (this.showPalette && w >= PixelGrid.Scale(640, s)) ? PixelGrid.Scale(168, s) : 0;
+        int rightW = (this.showInspector && w >= PixelGrid.Scale(820, s)) ? PixelGrid.Scale(200, s) : 0;
         int bodyY = y + barH;
         int bodyH = h - barH;
+        int pad10 = PixelGrid.Scale(10, s);
+        int pad12 = PixelGrid.Scale(12, s);
+        int titleH = PixelGrid.Scale(20, s);
+        int cardRad = PixelGrid.Scale(6, s);
 
         if (leftW > 0) {
             ctx.FillRect(x, bodyY, leftW, bodyH, theme.Surface);
             ctx.DrawLine(x + leftW, bodyY, x + leftW, y + h, 1, theme.SurfaceBorder);
-            ctx.DrawText(x + 12, bodyY + 10, leftW - 24, 20, WorkflowLang.T("节点库（点击添加）", "Node Palette"), theme.Text, 12, true, false);
+            ctx.DrawText(x + pad12, bodyY + pad10, leftW - pad12 * 2, titleH, WorkflowLang.T("节点库（点击添加）", "Node Palette"), theme.Text, fs12, true, false);
+            int topOff = PixelGrid.Scale(36, s);
+            int stepY = PixelGrid.Scale(42, s);
+            int cardH = PixelGrid.Scale(34, s);
+            int barW = PixelGrid.Scale(4, s);
+            int barPad = PixelGrid.Scale(4, s);
+            int barInnerH = PixelGrid.Scale(26, s);
             for (int i = 0; i < 5; i = i + 1) {
-                int cy = bodyY + 36 + i * 42;
+                int cy = bodyY + topOff + i * stepY;
                 int bg = i == this.hoverPaletteIdx ? theme.RowHover : theme.Bg;
-                ctx.FillRoundRect(x + 10, cy, leftW - 20, 34, 6, bg);
-                ctx.BorderRoundRect(x + 10, cy, leftW - 20, 34, 6, theme.SurfaceBorder);
-                ctx.FillRect(x + 11, cy + 4, 4, 26, WorkflowStudio.PaletteColorAt(i, theme));
-                ctx.DrawText(x + 22, cy + 8, leftW - 36, 18, WorkflowStudio.PaletteTitleAt(i), theme.Text, 11, false, false);
+                ctx.FillRoundRect(x + pad10, cy, leftW - pad10 * 2, cardH, cardRad, bg);
+                ctx.BorderRoundRect(x + pad10, cy, leftW - pad10 * 2, cardH, cardRad, theme.SurfaceBorder);
+                ctx.FillRect(x + pad10 + 1, cy + barPad, barW, barInnerH, WorkflowStudio.PaletteColorAt(i, theme));
+                ctx.DrawText(x + PixelGrid.Scale(22, s), cy + PixelGrid.Scale(8, s), leftW - PixelGrid.Scale(36, s), txtH, WorkflowStudio.PaletteTitleAt(i), theme.Text, fs11, false, false);
             }
         }
         if (rightW > 0) {
             int rx = x + w - rightW;
             ctx.FillRect(rx, bodyY, rightW, bodyH, theme.Surface);
             ctx.DrawLine(rx, bodyY, rx, y + h, 1, theme.SurfaceBorder);
-            ctx.DrawText(rx + 10, bodyY + 10, rightW - 20, 20, WorkflowLang.T("属性检查器", "Inspector"), theme.Text, 12, true, false);
-            ctx.DrawText(rx + 10, bodyY + 36, rightW - 20, bodyH - 46, this.inspectorText, theme.Muted, 11, false, false);
+            ctx.DrawText(rx + pad10, bodyY + pad10, rightW - pad10 * 2, titleH, WorkflowLang.T("属性检查器", "Inspector"), theme.Text, fs12, true, false);
+            ctx.DrawText(rx + pad10, bodyY + PixelGrid.Scale(36, s), rightW - pad10 * 2, bodyH - PixelGrid.Scale(46, s), this.inspectorText, theme.Muted, fs11, false, false);
         }
 
         this.canvas.Paint(ctx, theme, x + leftW, bodyY, w - leftW - rightW, bodyH, scale);
